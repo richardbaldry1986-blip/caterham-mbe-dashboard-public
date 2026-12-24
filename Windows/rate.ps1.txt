@@ -1,0 +1,147 @@
+$script:FixedRead=$False
+# Both the paired stream and the closed report use this device-time model.
+function New-RateState {
+    return @{ Due=500000L; Target=10; Older=0L; Newer=0L; Healthy=0L; Pressure=0L; Last=0L; Finished=$false }
+}
+
+function Test-ReadRate($Plan,[long]$Rx,[int]$Cost,[int]$Hz,[int]$Next,[int]$Move,[int]$Why,[int]$Lag,[long]$PauseAt=0) {
+    $start=$Rx-$Cost
+    $late=$start-$Plan.Due
+    if ($Plan.Finished -or $Hz -ne $Plan.Target -or $late -lt 0 -or $start -ge 899480000 -or
+        $Rx -ge 900000000 -or ($Plan.Last -and !$Plan.Late -and $Cost -lt 500000 -and !($Why -band 8) -and $Rx-$Plan.Last -ge 750000) -or
+        $Cost -lt 450 -or $Cost -ge 1500000 -or $Lag -lt 0 -or $Rx+$Lag -ge 900000000) { return $false }
+    $slot=[long][Math]::Ceiling(1000000.0/$Hz)
+    $threshold=[Math]::Floor($slot/10)
+    $flags=$Why -band 12
+    $Plan.Late=$Cost -ge 500000 -or $Lag -ge 400000
+    if ($Plan.Late) { $flags+=128 }
+    if ($Cost -ge 25000) { $flags+=1 }
+    if ($late -ge $threshold) { $flags+=2 }
+    if ($Lag -ge $threshold) { $flags+=16 }
+    $handled=[bool]($flags -band 12)
+    $cluster=$handled -and $Plan.Older -and $Rx-$Plan.Older -le 2000000
+    if ($handled) {
+        $Plan.Older=if ($cluster) {0L} else {$Plan.Newer}
+        $Plan.Newer=if ($cluster) {0L} else {$Rx}
+    }
+    $delayUs=if ($Plan.Last) {$late} else {0L}
+    $severe=($flags -band 128) -or $delayUs -ge $slot -or $Lag -ge $slot -or
+        (($flags -band 8) -and $PauseAt -and $start-$PauseAt -ge 200000)
+    $stress=$severe -or $cluster -or $Cost -ge 25000 -or $Lag -ge $threshold -or
+        $delayUs -ge $(if ($handled) {50000} else {$threshold})
+    $target=$Hz
+    if ($script:FixedRead) { $flags+=64 }
+    elseif ($stress) {
+        $Plan.Healthy=0L
+        if ($severe) {
+            $target=5
+            $Plan.Pressure=0L
+        } elseif ($Plan.Pressure -and $Rx-$Plan.Pressure -le 10000000) {
+            if ($Hz -gt 5) { $target-=5 }
+            $Plan.Pressure=0L
+        } else { $Plan.Pressure=$Rx }
+    } else {
+        if (!$Plan.Healthy) { $Plan.Healthy=$Rx }
+        if ($Hz -lt 20 -and $Rx-$Plan.Healthy -ge 3000000) {
+            $target+=5
+            $flags=$flags -bor 32
+            $Plan.Healthy=$Rx
+            $Plan.Pressure=0L
+        }
+    }
+    $base=if ($Cost+$Lag -ge $slot) { $Rx+$Lag } else { $start }
+    $Plan.Due=$base+[long][Math]::Ceiling(1000000.0/$target)
+    $Plan.Finished=$Plan.Due -ge 899470000
+    $code=if ($Plan.Finished) {5} elseif ($target -gt $Hz) {1} elseif ($target -lt $Hz) {3} else {0}
+    $Plan.Target=$target
+    $Plan.Last=$Rx
+    return ($Next -eq $target -and $Move -eq $code -and $Why -eq $flags)
+}
+
+# Device times only. The observer still has to confirm what the LCD showed.
+function Add-ReadSpan($S, [long]$Stamp, [int]$Number, [bool]$Break) {
+    if ($Number -eq 1 -or $Break -or $Number -ne $S.LastSpanNumber+1 -or
+        $Stamp -le $S.LastSpanStamp -or $Stamp-$S.LastSpanStamp -ge 750000) {
+        $S.SpanStart=$Stamp
+        $S.SpanFirst=$Number
+    }
+    $S.SpanUs=$Stamp-$S.SpanStart
+    $S.LastSpanNumber=$Number
+    $S.LastSpanStamp=$Stamp
+    if ($Number -eq 1 -or $S.SpanUs -gt $S.BestUs) {
+        $S.BestUs=$S.SpanUs
+        $S.BestFirst=$S.SpanFirst
+        $S.BestLast=$Number
+    }
+}
+
+# Closed files only. Keep the stop diagnosis even if the prefix is corrupt.
+function Get-StoppedPairs($Lines,[long]$Arm,[long]$Stop,[int]$Valid,[int]$Confirmed,[int]$Submitted) {
+    $r=@{ Back=$Stop; Early=@($Lines -cmatch '^EARLY\b') }
+    foreach ($line in $Lines -cmatch '^(GAPTRACE|GAP|PAUSES)\b') {
+        if (!(Add-PauseRecord $r $line)) { throw 'Pause evidence' }
+    }
+    $waitRows=@($Lines -cmatch '^RXWAIT ')
+    if ($waitRows.Count -gt 1) {throw 'Duplicate receive-wait summary.'}
+    if ($waitRows.Count) { $r.RXWAIT=$waitRows[0] }
+    foreach ($name in 'NORMAL','ARB','RECOVERY','TRACE r7jT ERROR','TRACE r7jT TXFAIL') {
+        $record=@($Lines -cmatch "^$name ")
+        if ($record.Count -ne 1) { throw "Missing or duplicate $name" }
+        $r[$name]=$record[0]
+    }
+    # A stopped transfer may have one unfinished attempt. Its arbitration
+    # records remain in issue accounting but cannot extend the paired span.
+    $next=$Valid+1
+    $tail=@($Lines -cmatch "^$next,")
+    if ($tail.Count -eq 1 -and $tail[0] -cmatch "^$next,([1-9]\d*),(\d+),(\d+),(\d+),0,$") {
+        $r.Incomplete=@([long]$Matches[1],[long]$Matches[3])
+    }
+    # Back bounds the loss history only. No passive return is inferred.
+    $history=Get-RecoveryHistory $r @($Lines -cmatch '^PRIOR ') $Arm $Valid
+    Assert-MissRows $Lines $history
+    $armed=@($Lines -cmatch '^r29 STAGE ARMED ')
+    if ($armed.Count -ne 1 -or $armed[0] -cne "r29 STAGE ARMED us=$Arm mode=EXT" -or
+        $Stop -le $Arm -or $Confirmed -lt 2*$Valid -or $Confirmed -gt 2*$Valid+2 -or
+        $Submitted -lt $Confirmed+$history.TotalLoss+$history.Misses -or
+        @($Lines -cmatch '^r29 SAMPLE ').Count -ne $Valid) { throw 'Pair totals or arming' }
+    $s=New-R7hSession
+    $s.Phase='Reading'; $s.Mode='EXT'; $s.Limit=18000; $s.ArmUs=$Arm
+    $pos=[array]::IndexOf($Lines,$armed[0])+1
+    for ($n=1;$n -le $Valid;$n++) {
+        while ($Lines[$pos] -cmatch '^(PRIOR|MISS|REST|WAIT|GAP|GAPTRACE) ') {
+            if ($Lines[$pos] -cmatch '^(MISS|REST|WAIT) ') { Read-R7hRow $s $Lines[$pos] 0 }
+            $pos++
+        }
+        if ($Lines[$pos] -cnotmatch '^r29 SAMPLE ') { throw "Missing sample $n" }
+        Read-R7hRow $s $Lines[$pos] 0
+        $row=$Lines[$pos+1]
+        Read-R7hRow $s $row 0
+        if ($s.Phase -ne 'Reading' -or $s.Pair -ne $n -or $s.Pending -or $s.Us -gt $Stop -or
+            [bool]($s.Why -band 4) -ne [bool]$history.Losses[$n] -or
+            [bool]($s.Why -band 8) -ne $history.Gaps.ContainsKey(($n-1))) { throw "Pair mismatch at $n" }
+        $fields=$row.Split(',')
+        if ($history.Gaps.ContainsKey($n) -and $history.Gaps[$n].At -le $s.Us) { throw "Pause at $n" }
+        if ($history.Gaps.ContainsKey(($n-1)) -and $Arm+[long]$fields[1] -lt $history.Gaps[($n-1)].Qualified) {
+            throw "Early restart at $n"
+        }
+        foreach ($loss in $history.Losses[$n]) {
+            if ($loss.Abandoned) {continue}
+            $i=1+2*$loss.Part
+            if ($loss.Lost -le $Arm+[long]$fields[$i] -or $loss.Retry -ge [long]$fields[$i+1] -or
+                ($loss.Done -and $loss.Done -ne [long]$fields[$i+1])) { throw "Retry mismatch at $n" }
+        }
+        $pos+=2
+    }
+    $hz=if ($s.BestUs) { ($s.BestLast-$s.BestFirst)*1000000.0/$s.BestUs } else {0}
+    return ('Longest paired span #{0} to #{1}, {2:F3} s at {3:F2} Hz. Check LCD observations separately.' -f
+        $s.BestFirst,$s.BestLast,($s.BestUs/1000000.0),$hz)
+}
+
+function Assert-MissRows($lines,$history) {
+    $index=0
+    foreach ($row in $lines -cmatch '^(MISS|REST)\b') {
+        if ($index -ge $history.Markers.Count -or $row -cne $history.Markers[$index]) { throw 'ACK interruption mismatch.' }
+        $index++
+    }
+    if ($index -ne $history.Markers.Count) { throw 'Missing ACK interruption.' }
+}
