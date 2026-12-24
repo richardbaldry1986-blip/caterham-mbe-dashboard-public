@@ -1,0 +1,455 @@
+# Dedicated r29 window. Without -RunWindow, define functions but do not open anything.
+[CmdletBinding()]
+param([switch]$RunWindow,[switch]$OneStart)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'control.ps1')
+. (Join-Path $PSScriptRoot 'review.ps1')
+Add-Type -AssemblyName PresentationFramework
+
+function New-AckWindow {
+    $xml=@"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ Title="Seven   /   ToughC5  ·  r29 Adaptive 5-20 Hz" Width="892" Height="622" MinWidth="810" MinHeight="590"
+ WindowStartupLocation="CenterScreen" Background="#0C1824" FontFamily="Segoe UI" Foreground="#F6F9FC">
+ <Grid Margin="28,23">
+  <Grid.RowDefinitions><RowDefinition Height="42"/><RowDefinition Height="*"/><RowDefinition Height="46"/><RowDefinition Height="58"/></Grid.RowDefinitions>
+  <DockPanel>
+   <TextBlock Name="Clock" DockPanel.Dock="Right" FontFamily="Consolas" FontWeight="Bold" FontSize="22" Foreground="#E1ECF1"/>
+   <TextBlock Name="Mode" Text="SEVEN     /     2 Hz   /   ENGINE OFF" FontWeight="Bold" FontSize="18" Foreground="#80DCF2"/>
+  </DockPanel>
+  <Border Grid.Row="1" Background="#17293B" CornerRadius="10" Padding="22,14">
+   <StackPanel VerticalAlignment="Center">
+    <TextBlock Name="Cue" FontSize="34" FontWeight="Bold" Foreground="#8FE4C3" TextWrapping="Wrap"/>
+    <TextBlock Name="Detail" FontSize="18" Margin="0,8,0,0" TextWrapping="Wrap"/>
+    <TextBlock Name="Reason" FontSize="15" Margin="0,10,0,0" Foreground="#B5CDDD" TextWrapping="Wrap"/>
+    <StackPanel Name="Telemetry" Visibility="Collapsed" Margin="0,15,0,0">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="215"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <StackPanel>
+       <TextBlock Text="REPLIES  /  TARGET" FontWeight="SemiBold" FontSize="13" Foreground="#9DB8CD"/>
+       <TextBlock Name="Rate" FontWeight="Bold" FontFamily="Consolas" FontSize="26" Foreground="#91E8C5"/>
+       <TextBlock Name="Health" FontWeight="SemiBold" FontSize="15"/>
+      </StackPanel>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+       <TextBlock Name="Timing" FontFamily="Consolas" FontSize="16" Foreground="#E7F4FF"/>
+       <TextBlock Name="Events" FontFamily="Consolas" Margin="0,6,0,0" FontSize="15" Foreground="#B9CFE1"/>
+      </StackPanel>
+     </Grid>
+     <TextBlock Name="PlotTitle" Margin="0,13,0,4" FontSize="13" FontWeight="SemiBold" Foreground="#9DB8CD"/>
+     <Border Background="#0F2030" Padding="6,5">
+      <Viewbox Stretch="Fill" Height="83">
+       <Canvas Width="900" Height="160" ClipToBounds="True">
+        <Path Stroke="#284358" StrokeThickness="1.5" Data="M0,40 H900 M0,80 H900 M0,120 H900 M300,0 V160 M600,0 V160"/>
+        <Polyline Name="Curve" Stroke="#73DEF5" StrokeThickness="4" StrokeLineJoin="Round"/>
+       </Canvas>
+      </Viewbox>
+     </Border>
+     <DockPanel LastChildFill="False" Margin="0,2,0,0" TextElement.Foreground="#AAC4D9">
+      <TextBlock Text="0 min"/><TextBlock DockPanel.Dock="Right" Text="15 min"/>
+     </DockPanel>
+    </StackPanel>
+    <ComboBox Name="Idle" Margin="0,12,0,0" Foreground="#142534" FontSize="16" SelectedIndex="0" Focusable="False">
+      <ComboBoxItem>Stationary idle · Adaptive 5-20 Hz · 15 min max · Separate approval required</ComboBoxItem>
+      <ComboBoxItem>Stationary idle · Fixed 2 Hz · Separate approval required</ComboBoxItem>
+      <ComboBoxItem>Engine off · Fixed 2 Hz</ComboBoxItem>
+    </ComboBox>
+   </StackPanel>
+  </Border>
+  <TextBlock Grid.Row="2" VerticalAlignment="Center" Name="Status" FontSize="15" FontFamily="Consolas" Foreground="#C7D9E4"/>
+  <Grid Grid.Row="3">
+   <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="185"/></Grid.ColumnDefinitions>
+   <Button Name="Action" Background="#93E2EE" Foreground="#0C1824" BorderThickness="0" FontWeight="SemiBold" FontSize="18" Margin="0,0,14,0" Focusable="False"/>
+   <Button Name="Stop" Grid.Column="1" Background="#FFD4C9" Foreground="#461C1C" BorderThickness="0" FontWeight="Bold" FontSize="17" Content="STOP    /    Esc" Focusable="False"/>
+  </Grid>
+ </Grid>
+</Window>
+"@
+    $window=[Windows.Markup.XamlReader]::Parse($xml)
+    $r=@{ Window=$window; State=(New-AckSession); Clock=[Diagnostics.Stopwatch]::new()
+        Port=$null; Events=$null; Raw=$null; Buffer=[byte[]]::new(4096)
+        Connected=$false; Failed=$false; LastView=''; Folder=''; Ui=@{} }
+    foreach ($id in 'Clock','Cue','Detail','Reason','Action','Status','Stop','Idle','Mode','Telemetry','Rate','Health','Timing','Events','Curve','PlotTitle') {
+        $r.Ui[$id]=$window.FindName($id)
+    }
+    $r.State.Wire.Mode='EXT'
+    $r.State.Wire.Limit=18000
+    # GetNewClosure creates a module. Keep the view function in its original script scope.
+    $refreshView=${function:Set-AckView}
+    $r.Ui.Idle.Add_SelectionChanged({
+        if (!$r.Connected -and !$r.State.End -and $r.Ui.Idle.SelectedIndex -in 0,1,2) {
+            $r.State.Wire.Mode=@('EXT','IDLE','OFF')[$r.Ui.Idle.SelectedIndex]
+            $r.State.Wire.Limit=@(18000,1200,120)[$r.Ui.Idle.SelectedIndex]
+            & $refreshView $r
+        }
+    }.GetNewClosure())
+    return $r
+}
+
+function Set-ExtendedView($R) {
+    $w=$R.State.Wire
+    $u=$R.Ui
+    $seconds=[int][Math]::Floor($w.Elapsed/1000000)
+    $u.Clock.Text=('{0:00}:{1:00}  /  15:00' -f [Math]::Floor($seconds/60),($seconds%60))
+    $u.Telemetry.Visibility='Visible'
+    $value=if ($w.Current) { '{0:F1}' -f $w.Current } else { '--.-' }
+    $u.Rate.Text="$value / $($w.Next) Hz"
+    $color='#91E8C5'
+    $label='On pace'
+    if ($w.Direction -and $w.Us-$w.ChangedUs -lt 2000000) {
+        if ($w.Direction -lt 0) { $label='↓ Backing off'; $color='#FFC074' }
+        elseif ($w.Drops) { $label='↑ Recovering' }
+        else { $label='↑ Stepping up' }
+    } elseif (!$w.Current) { $label='Measuring'; $color='#AAC4D9' }
+    elseif ($w.Current -lt 0.9*$w.Next) { $label='Below target'; $color='#FFC074' }
+    $u.Health.Text=$label
+    if ($u.Health.Tag -ne $color) {
+        $u.Health.Tag=$color; $u.Health.Foreground=$color; $u.Rate.Foreground=$color
+    }
+    $reply=if ($w.Pair -eq $w.CountRead) { '{0:F2} ms' -f ($w.Response/1000.0) } else { '…' }
+    $u.Timing.Text='Avg {0:F1} Hz   Peak {1:F1} Hz   Reply {2}' -f $w.Measured,$w.Peak,$reply
+    $u.Events.Text='Slow {0}    Reductions {1}    Recoveries {2}' -f $w.Slow,$w.Drops,$w.Recoveries
+    if ($R.PlotCount -ne $w.Trend.Count) {
+        # Windows can deliver samples from several seconds in one batch.
+        for ($i=[int]$R.PlotCount; $i -lt $w.Trend.Count; $i++) {
+            $u.Curve.Points.Add([Windows.Point]::new($i,130-$w.Trend[$i]))
+        }
+        $R.PlotCount=$w.Trend.Count
+        $u.PlotTitle.Text='COOLANT  ·  −30 TO 130 °C     /     START {0:F1} °C     /     NOW {1} °C' -f $w.Trend[0],$w.Temp
+    }
+}
+
+function Set-AckView($R) {
+    $u=$R.Ui
+    $s=$R.State
+    $now=$R.Clock.ElapsedMilliseconds
+    $color='#91E8C5'
+    $button=''
+    $adaptive=$s.Wire.Mode -ceq 'EXT'
+    $idle=$s.Wire.Mode -cin 'IDLE','EXT'
+    $u.Mode.Text=if ($adaptive) {'SEVEN   /   ADAPTIVE 5-20 HZ   /   IDLE'} elseif ($idle) {'SEVEN     /     2 Hz   /   STATIONARY IDLE'} else {'SEVEN     /     2 Hz   /   ENGINE OFF'}
+    $u.Idle.Visibility=if (!$R.OneStart -and !$R.Connected -and !$s.End) {'Visible'} else {'Collapsed'}
+    $u.Clock.Text='NO ECU READS'
+    $fresh=if ($adaptive -and $s.LastPair) { $s.FreshAt } else { $s.LastLink }
+    $live=$adaptive -and !$s.Wire.Late -and !$s.Wire.MissAt -and !$s.Delay -and !$s.End -and $s.ReadAt -ge 0 -and $s.Wire.CountRead -and $now-$fresh -lt 750
+    if (!$live) { $u.Telemetry.Visibility='Collapsed' }
+    $u.Stop.IsEnabled=$R.Connected -and !$s.End
+    $u.Status.Text="COMXX    /    RX $($s.Wire.Rx)    /    Passive events $($s.Wire.Events)"
+    if ($s.End) {
+        $title='IGNITION OFF NOW'
+        $u.Clock.Text='STOP'
+        $color='#FFAA8D'
+        $detail='Key off, then unplug OBD. Leave USB connected. Do not repeat.'
+        $why=$s.End+' · '+(Get-AckOutcome $s)
+        if ($s.Explanation -and $s.End -ceq 'Controller stopped') {
+            $why="$($s.Result) · $($s.Explanation)"
+        } elseif ($s.Sent -lt 0 -and $s.End -ceq 'Traffic before start') {
+            $why='Traffic arrived before passive observation. No ACK or read sent.'
+        } elseif ($s.Sent -lt 0 -and $s.End -ceq 'No current passive USB baseline' -and ($s.Wire.Events -or $s.Wire.Rx)) {
+            $why='No quiet baseline. Finish the log. Reset the Tough on USB alone before a new session.'
+        }
+        if (!(Test-ReportPending $s $now)) {
+            $button='OBD unplugged  /  Finish log'
+        }
+        if (!$button -and $s.Stop -ge 0) {
+            $why='Stop requested. Saving the log.'
+        }
+        if (!$R.Connected) { $button='Close' }
+    } elseif (!$R.Connected) {
+        $title='USB only'
+        $detail='Ignition off and OBD unplugged. Close other monitors. Check r29 LISTEN ONLY on the Tough.'
+        $why=if ($adaptive) {'Outdoors only. Manual ACK and B. Up to 15 min after arming. Keep the throttle closed.'} elseif ($idle) {'Up to 2 min passive, then manual ACK and B for about 10 min of readings.'} else {'Engine off, one minute. Opening COMXX may restart the Tough.'}
+        $u.Status.Text='COMXX    /    Closed'
+        $button=if ($adaptive) {'Confirm USB only  /  Open and listen'} else {'Confirm USB only  /  Open logger'}
+    } elseif ($s.Observing -ge 0 -and $s.Start -lt 0) {
+        $title='Passive only'
+        $detail='With approval, connect OBD with ignition OFF. Start once outdoors. Confirm only at steady idle.'
+        $why='No ACK or reads. Switch off if the car behaves unexpectedly or the Tough resets.'
+        if ($adaptive) {
+            $u.Clock.Text='LISTEN ONLY'
+            if ($s.Traffic -ge 0) { $detail='Traffic seen. Confirm only when stationary at steady idle. Esc stops.' }
+        } else { $u.Clock.Text=('PASSIVE  {0:N1} s' -f ([Math]::Max(0L,$s.IdleObservationMs+$s.Observing-$now)/1000.0)) }
+        if (Test-IdleConfirmation $s $now) {
+            $button='Confirm stationary, steady idle'
+            if ($R.OneStart) {
+                $button='Start  /  Steady idle confirmed'
+                $detail='Start authorises one restricted ACK and one Read B session. Keep this window active.'
+                $why='Stationary outdoors, throttle closed. Up to 15 minutes. Esc stops.'
+            } elseif ($adaptive) { $why='After confirming, hold Space at the cue. Release it before pressing B at its own prompt.' }
+        }
+    } elseif ($s.Start -lt 0) {
+        if (!$adaptive -and (Test-AckQuiet $s $now)) {
+            $title='Passive logger ready'
+            $detail='Keep ignition OFF until prompted. Neutral, handbrake on. Esc stops.'
+            $why=if ($idle) {'Click Observe startup before connecting OBD. Wait for Passive only before turning the key.'} else {'Engine off. No cranking. Up to 5 seconds to reach ACK sent.'}
+            $button=if ($idle) {'Observe startup  /  passive only'} else {'Start observation'}
+        } else {
+            $title='Keep ignition OFF'
+            $detail='Waiting for fresh, quiet passive data on USB.'
+            $why=if ($s.ConnectError) {'One CAN event. Waiting for a quiet connection. Keep ignition off.'} else {'Check the Tough and leave OBD unplugged during startup.'}
+        }
+    } else {
+        $phase='SEND'
+        $until=if ($adaptive) { 0L } else { $s.Start+5000L }
+        if ($s.Confirmed -ge 0) {
+            $phase='OBSERVE'
+            $until=Get-RestrictedDeadline $s
+        } elseif ($s.Sent -ge 0) {
+            $phase='CONFIRM'
+            $until=$s.Sent+1250
+        } elseif ($s.Hold -ge 0) {
+            $phase='HOLD'
+            $until=[Math]::Min($until,($s.Hold+1500))
+        }
+        if ($s.ReadAt -ge 0) {
+            $phase='READ'
+            $until=Get-SeriesDeadline $s
+        }
+        $u.Clock.Text=if ($adaptive -and $s.Sent -lt 0) {
+            if ($s.Hold -ge 0) { 'HOLD' } else { 'LISTEN ONLY' }
+        } else { '{0}  {1:N1} s MAX' -f $phase,([Math]::Ceiling([Math]::Max(0L,($until-$now))/100.0)/10.0) }
+        if ($s.Confirmed -ge 0) {
+            $title='ACK mode confirmed'
+            $detail=if ($idle) {'Release Space. Keep the car stationary at idle.'} else {'Release Space. Keep the engine off.'}
+            $why='Wait for a separate B prompt or the OFF cue.'
+            if ($s.ReadAt -ge 0) {
+                $title=if ($s.Wire.Phase -in 'PendingRead','Normal') {'Checking link before first read'} else {'Waiting for first reply'}
+                if ($s.Wire.Late -or $s.Wire.MissAt -or $s.Delay -or ($adaptive -and $s.LastPair -and $now-$fresh -ge 750)) { $title='Waiting for fresh data' }
+                elseif ($s.Wire.CountRead -and $now-$s.LastLink -lt 750) {
+                    $title="$($s.Wire.Temp) °C     $($s.Wire.CountRead)/$($s.Wire.Limit)"
+                    $u.Status.Text='RPM  {0}       THROTTLE  {1:F3} V       COOLANT  2 Hz' -f $s.Wire.Rpm,($s.Wire.Mv/1000.0)
+                } elseif ($s.Wire.CountRead) { $title='Waiting for fresh data' }
+                $detail=if ($idle) {'Stationary idle. Esc to stop. Key off at the OFF cue.'} else {'Engine off. Esc to stop. Key off at the OFF cue.'}
+                $why='No retry. Watch for the OFF cue.'
+            } elseif ($s.Timed) {
+                $title='ACK confirmed  /  Waiting for Read B'
+                $detail='Waiting for the Tough to qualify the link. Stay at idle.'
+                $why='Read B will start automatically. Esc stops.'
+            } elseif (Test-SeriesReady $s $now) {
+                $title='Press B once'
+                $detail=if ($idle) {'Only press B if stationary at a steady idle and the car is normal.'} else {'Only press B if the engine is off and the car is normal.'}
+                $why=if ($adaptive) {'Adaptive 5-20 Hz. Up to 15 minutes. Esc to stop.'} else { "$($s.Wire.Limit) readings at 2 Hz. Esc to stop." }
+                if ($s.DeferredB) { $why='No read sent. Release Space and B. Press B again while prompted.' }
+                $u.Clock.Text=('B  {0:N1} s MAX' -f (((Get-ReadPromptDeadline $s)-$now)/1000.0))
+            } elseif ($s.Wire.Renewed -and !$s.Progress) {
+                $title='Checking link again'
+                $detail='Keep idling. Wait for a fresh B prompt or the OFF cue.'
+                $why='No read sent.'
+            } elseif ($s.Progress -and $now -ge (Get-ReadPromptDeadline $s)) {
+                $detail='Read window closed. No read requested.'
+                $why='Wait for the OFF cue.'
+            }
+        } elseif ($s.Sent -ge 0) {
+            $title=if (!$s.Timed) {'ACK sent  /  release Space'} elseif ($s.AckReceipt) {'Tough received ACK'} else {'ACK sent'}
+            $detail='Waiting for the Tough to confirm restricted mode.'
+            $why='No retry. Watch for the OFF cue.'
+        } elseif ($s.Timed) {
+            $title='Waiting for ACK opening'
+            $detail='Stay at steady idle. Keep this window active.'
+            $why='The logger waits for each ready signal. Esc stops.'
+        } elseif ($s.Hold -ge 0) {
+            $title='Keep holding Space'
+            $detail='Looking for a valid opening. Release to cancel before send.'
+            $why=if ($adaptive) { 'If no opening appears, release Space when prompted.' } else { 'One attempt only. Watch for the OFF cue.' }
+        } elseif ($s.ReleaseSpace) {
+            $title='Release Space'
+            $detail='No ACK sent. Release the key and wait for HOLD SPACE again.'
+            $why='Remain stationary at steady idle. Esc stops.'
+        } elseif (Test-AckOffer $s $now) {
+            $title='HOLD SPACE'
+            $detail=if ($adaptive) {'Only at steady idle. Hold until ACK sent or release is requested.'} else {'Keep Space down until ACK is sent, confirmed or the OFF cue appears.'}
+            $why='Release before sending to cancel. Keep this window in focus.'
+        } elseif ($s.Traffic -ge 0) {
+            $title='Checking traffic'
+            $detail=if ($idle) {'Wait for HOLD SPACE. Remain stationary at idle.'} else {'Wait for HOLD SPACE. Keep the engine off.'}
+            $why=if ($adaptive) { 'Still listening. Esc stops.' } else { 'If no opening appears, watch for the OFF cue.' }
+        } else {
+            $title='Ignition ON once'
+            $detail='No cranking. Wait for HOLD SPACE.'
+            $why='OFF at the cue, any fault, a frozen screen or 70 seconds from Start at the latest.'
+        }
+    }
+    if ($live) {
+        Set-ExtendedView $R
+        $title="$($s.Wire.Temp) °C     $($s.Wire.Rpm) RPM     "+('{0:F3} V' -f ($s.Wire.Mv/1000.0))
+        $detail='Keep a steady idle. Esc stops. Switch off at the OFF cue.'
+        $why=''
+        $mark=if ($s.Wire.BestUs -ge 60000000) {'60 s paired'} else { '{0} s paired' -f [Math]::Floor($s.Wire.SpanUs/1000000.0) }
+        if ($s.Wire.Pair -and ($s.Wire.Rpm -lt 600 -or $s.Wire.Rpm -gt 1800)) { $mark='Check idle RPM' }
+        $u.Status.Text='{0:N0} replies   /   {1}   /   Exchange {2:F2} ms' -f $s.Wire.CountRead,$mark,($s.Wire.Cost/1000.0)
+    }
+    # The raw stream already contains every pair. Flush operator cues on
+    # transitions, without a second synchronous disk write per changing value.
+    $cue=if ($live) { 'Live readings' } else { $title }
+    if ($R.LastCue -cne $cue -and $R.Events) { $R.Events.WriteLine("$now cue $cue") }
+    $R.LastCue=$cue
+    $R.LastView=$title
+    $u.Cue.Text=$title
+    if ($u.Cue.Tag -ne $color) { $u.Cue.Foreground=$color; $u.Cue.Tag=$color }
+    $u.Detail.Text=$detail
+    $u.Reason.Text=$why
+    $u.Action.IsEnabled=[bool]$button
+    $u.Action.Content=if ($button) { $button } elseif ($s.Hold -ge 0) { 'Keep holding Space' } elseif ($title -eq 'HOLD SPACE') { 'Use the space bar' } elseif ($s.End) { 'Saving the log' } elseif ($idle) { 'Stationary idle only' } else { 'Engine off only' }
+}
+
+function Save-SessionSummary($s,$Folder) {
+    $notes=@((Get-AckOutcome $s),$s.End,(Get-ReadReview -Folder $Folder))
+    if ($s.Wire.Mode -ceq 'EXT') {
+        $notes+=(Get-SessionProgress $s)
+        if ($s.Explanation) { $notes+=$s.Explanation }
+    }
+    [IO.File]::WriteAllLines((Join-Path $Folder 'summary.txt'),[string[]]$notes)
+}
+
+function Open-AckLogger($R) {
+    $ports=@(Get-C5UsbPort | Sort-Object -Unique)
+    if ($ports.Count -ne 1 -or $ports[0] -ne 'COMXX') { throw 'Expected one Tough on COMXX' }
+    $R.Folder=Join-Path $env:LOCALAPPDATA ('CaterhamDashboard\Logs\r29-'+(Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    [void][IO.Directory]::CreateDirectory($R.Folder)
+    $R.Raw=[IO.File]::Open((Join-Path $R.Folder 'raw.txt'),'CreateNew','Write','Read')
+    $R.Events=[IO.StreamWriter]::new((Join-Path $R.Folder 'operator.txt'),$false)
+    $R.Events.AutoFlush=$true
+    $p=[IO.Ports.SerialPort]::new('COMXX',115200,[IO.Ports.Parity]::None,8,[IO.Ports.StopBits]::One)
+    $R.Port=$p
+    $p.DtrEnable=$false
+    $p.RtsEnable=$false
+    $p.Handshake=[IO.Ports.Handshake]::None
+    $p.ReadBufferSize=65536
+    $p.ReadTimeout=100
+    $p.WriteTimeout=100
+    $p.Open()
+    $R.Clock.Start()
+    $R.Connected=$true
+}
+
+# Only the non-repeated key-down handler calls this. A withdrawal and
+# renewal may arrive together during the pump. Never transfer a key.
+function Invoke-BPress($R,[bool]$SpaceDown) {
+    $s=$R.State
+    $offer=$s.ReadyAt
+    Invoke-AckTick $R
+    if ($s.End -or $s.ReadyAt -ne $offer) { return }
+    if ($SpaceDown -or (& $R.Space)) {
+        if ($s.Wire.Mode -ceq 'EXT') { $s.DeferredB=$true }
+        return
+    }
+    Invoke-ReadSeries $R
+}
+
+function Show-AckWindow {
+    $r=New-AckWindow
+    $r.OneStart=[bool]$OneStart
+    $s=$r.State
+    $win=$r.Window
+    $r.Space={
+        $win.IsActive -and [Windows.Input.Keyboard]::Modifiers -eq [Windows.Input.ModifierKeys]::None -and
+            [Windows.Input.Keyboard]::IsKeyDown([Windows.Input.Key]::Space)
+    }
+    $pump=[Windows.Threading.DispatcherTimer]::new([Windows.Threading.DispatcherPriority]::Background)
+    $pump.Interval=[TimeSpan]::FromMilliseconds(10)
+    $pump.Add_Tick({
+        try {
+            if ($r.Connected -and !$r.Failed) {
+                Invoke-AckTick $r
+                if (Test-PassiveTimeout $s $r.Clock.ElapsedMilliseconds) {
+                    Exit-AckObservation $s 'No current passive USB baseline'
+                }
+            }
+            Set-AckView $r
+        } catch {
+            Stop-FailedMonitor $r
+            try { Set-AckView $r } catch {
+                $r.Ui.Telemetry.Visibility='Collapsed'
+                $r.Ui.Cue.Text='IGNITION OFF NOW'
+                $r.Ui.Detail.Text='Monitor failure. Switch off and disconnect OBD.'
+                $r.Ui.Reason.Text='Leave USB connected. Preserve the incomplete log.'
+                $r.Ui.Action.IsEnabled=$false
+                $r.Ui.Stop.IsEnabled=$false
+            }
+        }
+    })
+    $r.Ui.Action.Add_Click({
+        if ($s.End) { $win.Close(); return }
+        if (!$r.Connected) {
+            try { Open-AckLogger $r } catch { Exit-AckObservation $s 'Cannot open USB logger' }
+        } elseif ($s.Start -lt 0) {
+            try {
+                Invoke-AckTick $r
+                if ($r.Port.BytesToRead -eq 0) {
+                    $ms=$r.Clock.ElapsedMilliseconds
+                    if ($s.Wire.Mode -cne 'EXT' -and $s.Observing -lt 0) {
+                        Start-AckClock $s $ms
+                        if ($s.Observing -ge 0) { $r.Events.WriteLine("$ms passive observation started limit_ms=$($s.IdleObservationMs)") }
+                    }
+                    elseif ($r.OneStart) { Start-TimedSession $r }
+                    elseif ($r.Ui.Action.Content -ceq 'Confirm stationary, steady idle') {
+                        Confirm-StationaryIdle $s $ms
+                        if ($s.Start -ge 0) { $r.Events.WriteLine("$ms operator confirmed stationary idle") }
+                    }
+                }
+            } catch { $r.Failed=$true; Exit-AckObservation $s 'USB connection lost' }
+        }
+        Set-AckView $r
+    })
+    $r.Ui.Stop.Add_Click({ Exit-AckObservation $s 'Operator stop' })
+    $win.Add_Activated({ [void]$win.Focus() })
+    $win.Add_Deactivated({
+        Revoke-TimedStart $r
+        if ($s.Hold -ge 0) { $r.Events.WriteLine("$($r.Clock.ElapsedMilliseconds) hold cancelled - focus lost") }
+        Stop-AckHold $s
+    })
+    $win.Add_PreviewKeyUp({ param($sender,$e)
+        if ($e.Key -eq [Windows.Input.Key]::Space) {
+            if ($s.Hold -ge 0) { $r.Events.WriteLine("$($r.Clock.ElapsedMilliseconds) hold cancelled - key up") }
+            Stop-AckHold $s
+            $e.Handled=$true
+        }
+    })
+    $win.Add_PreviewKeyDown({ param($sender,$e)
+        if ($e.Key -eq [Windows.Input.Key]::Escape) {
+            if ($r.Connected) { Exit-AckObservation $s 'Operator stop' }
+        } elseif ($e.Key -eq [Windows.Input.Key]::B) {
+            if ($r.LastView -eq 'Press B once' -and !$e.IsRepeat -and $win.IsActive -and
+                [Windows.Input.Keyboard]::Modifiers -eq [Windows.Input.ModifierKeys]::None) {
+                try {
+                    Invoke-BPress $r ([Windows.Input.Keyboard]::IsKeyDown([Windows.Input.Key]::Space))
+                } catch { Exit-AckObservation $s 'Read error' }
+                Set-AckView $r
+            }
+            $e.Handled=$true
+        } elseif ($e.Key -eq [Windows.Input.Key]::Space) {
+            if ($r.LastView -eq 'HOLD SPACE') {
+                Start-AckHold $s $r.Clock.ElapsedMilliseconds (& $r.Space) $e.IsRepeat
+            }
+            $e.Handled=$true
+        } else { Stop-AckHold $s }
+    })
+    $win.Add_Closing({ param($sender,$e)
+        if ($r.Connected -and !$s.End) {
+            $e.Cancel=$true
+            Exit-AckObservation $s 'Operator stop'
+        } elseif (!$r.Failed -and $s.End -and $s.Confirmed -ge 0 -and $s.Stop -lt 0 -and
+                  $s.Wire.Phase -notin 'Done','Report','Stopping') {
+            $e.Cancel=$true
+        } elseif (Test-ReportPending $s $r.Clock.ElapsedMilliseconds) {
+            $e.Cancel=$true
+        }
+    })
+    try {
+        if ($r.OneStart) {
+            try { Open-AckLogger $r } catch { Exit-AckObservation $s 'Cannot open USB logger' }
+        }
+        Set-AckView $r
+        $pump.Start()
+        [void]$win.ShowDialog()
+    } finally {
+        $pump.Stop()
+        if ($r.Port) { $r.Port.Dispose() }
+        if ($r.Raw) { $r.Raw.Dispose() }
+        if ($r.Events) {
+            $r.Events.WriteLine("closed  $(Get-AckOutcome $s)")
+            $r.Events.Dispose()
+            Save-SessionSummary $s $r.Folder
+        }
+    }
+}
+if ($RunWindow) { Show-AckWindow }
