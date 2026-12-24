@@ -1,0 +1,53 @@
+# Explanations only. No access to the port or decisions about arming.
+function Get-StopExplanation([string]$State,[int]$Reason,[string]$Transfer,[string]$Trace,[bool]$PriorRecovery,[string]$Arbitration='',[string]$Terminal='') {
+    $joined=$arm=$stop=$clients=$submitted=$confirmed=0L
+    $known=$Transfer -cmatch '^TRANSFER joined=(\d+) arm=(\d+) stop=(\d+) rx=\d+ clients=(\d+) submitted=(\d+) confirmed=(\d+)$'
+    if ($known) {
+        $joined=[long]$Matches[1]; $arm=[long]$Matches[2]; $stop=[long]$Matches[3]
+        $clients=[long]$Matches[4]; $submitted=[long]$Matches[5]; $confirmed=[long]$Matches[6]
+    }
+    if ($State -ceq 'COMPLETE') { return '' }
+    if ($clients -or $State -ceq 'MBE BUSY') { return 'Other diagnostic traffic detected. Check for another client.' }
+    if ($State -ceq 'RX UNSETTLED') {return 'Receive counters failed to settle before the original reply deadline. No resend.'}
+    if ($known -and $State -cin 'CAN CALLBACK','CAN FAULT' -and
+        $Terminal -cmatch '^TERMINAL n=([1-9]\d*) phase=4 us=\d+ (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=[0-9A-F]{0,6}([0-58-9][0-9A-F]) counts=[0-9A-F]+ tx=8884 status=[0-9A-F]+ sent=(\d+) flags=[0-9A-F]+$' -and
+        $confirmed -eq 2*[long]$Matches[1] -and $confirmed -eq [long]$Matches[3]) {
+        return "Read $($Matches[1]) had both frames confirmed. CAN receive error 0x$($Matches[2]) while awaiting the reply. No resend."
+    }
+    if ($State -cin 'TX STOP','CAN FAULT' -and $Terminal -cmatch '^TERMINAL n=([1-9]\d*) phase=([23]) us=\d+ hal=[0-9A-F]+ pre=[0-9A-F]+ capture=[0-9A-F]+ counts=[0-9A-F]+ tx=[0-9A-F]+ status=[0-9A-F]+ sent=\d+ flags=10$') {
+        return "Read $($Matches[1]), frame $([int]$Matches[2]-1) reported a CAN ACK error. Delivery uncertain. No repeat."
+    }
+    if ($State -cin 'TX STOP','CAN FAULT' -and $Trace -cmatch '^TRACE r7jT TXFAIL us=[1-9]\d* (?:hal=500 pre=82[01]|hal=700 pre=(?:82|[4C][02])[01]) capture=[0-9A-F]{0,2}[2-9][0-9A-F][0-9A-F]0(1F|(?:[0-58-9][0-9A-F])) counts=0 tx=8886 status=([0-9A-F]{1,8})$') {
+        if ($Arbitration -cmatch '^ARB n=[1-9]\d* part=[01] lost=[1-9]\d* prior_tx=\d+ retry=[1-9]\d* done=[1-9]\d*$') {
+            return 'An arbitration retry completed. Check the later fault and final transmission counts.'
+        }
+        if ($PriorRecovery) { return 'Arbitration loss and receive recovery recorded. Check retry and confirmation counts.' }
+        return 'Arbitration loss recorded. Check the failed frame and retry record.'
+    }
+    if ($State -ceq 'CAN FAULT' -and $known -and $joined -and !$arm -and !$submitted -and $stop -ge $joined) {
+        return "Stopped before arming, $($stop-$joined) us after joining. No diagnostic request submitted."
+    }
+    if ($State -ceq 'CAN FAULT' -and $PriorRecovery) {return 'CAN fault after an earlier receive event. Check recovery and error records.'}
+    if ($State -ceq 'INVALID REPLY' -and $Reason -eq 2) {return 'Reply arrived at or beyond the response deadline.'}
+    if ($State -ceq 'TIMEOUT') {return 'No matching response recorded before the deadline.'}
+    if ($State -ceq 'TX STOP' -and $confirmed -lt $submitted) {return 'Transmission stopped. Check the final frame, veto and recovery counts before inferring delivery.'}
+    switch -CaseSensitive ($State) {
+        'INVALID REPLY' {return 'Reply failed validation. Check prefix and timing.'}
+        'NOT AT IDLE' {return 'RPM outside the 600–1,800 idle range. Last reply excluded.'}
+        'EXTRA REPLY' {return 'Unexpected reply outside the pending exchange.'}
+        'STALE LINK' {return 'CAN traffic stopped progressing or the qualified window changed.'}
+        'STALE SAMPLE' {return 'No fresh sample. Check the last accepted reply and its timestamp.'}
+        'USB BACKLOG' {return 'USB output could not keep up. The final sample may be missing.'}
+        'USB WRITE' {return 'Incomplete USB write. Check the last complete pair.'}
+        'USB LOST' {return 'USB status failed to stabilise within 20 ms. Check host and device evidence before inferring disconnection.'}
+        'USB STOP' {return 'Cancellation, unexpected input or USB loss. Check the operator log.'}
+        'CHECK 5V' {return 'Supply check failed. Inspect the power connection with OBD unplugged.'}
+        'PACE STOP' {return 'Pacing stopped. Check the last target rate and reply delays.'}
+        'GAP BLOCKED' {return 'Read pause interrupted. Check cancellation, supply and competing traffic.'}
+        'GAP FAILED' {return 'Traffic failed to requalify between requests. No replay.'}
+        'RECOVERY FAILED' {return 'Receive error did not clear and requalify within its limits.'}
+        'FAST REPEAT' {return 'Fast repeated traffic interrupted the link check.'}
+        'UNPLUG USB' {return 'Controller shutdown unverified. Disconnect OBD before removing USB power.'}
+    }
+    return ''
+}
