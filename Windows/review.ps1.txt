@@ -1,0 +1,476 @@
+# Offline only. The caller checks COMPLETE, retirement, transfer and pairing.
+# Keep post-return evidence separate from both acquisition and an event-free run.
+function Get-PassiveObservation([string]$Reject,[string]$Post,[long]$Back,[long]$Stop) {
+    if ($Back -lt $Stop -or $Stop -le 0) {throw 'Passive return absent or out of order.'}
+    if ($Post -cnotmatch '^POST us=(\d+) rx=(\d+) cbb=(\d+) fast=(\d+) events=(\d+) first=(\d+) last=(\d+)$') {
+        throw 'Incomplete passive snapshot.'
+    }
+    $at=[long]$Matches[1]; $rx=[long]$Matches[2]; $targets=[long]$Matches[3]
+    $fast=[long]$Matches[4]; $events=[long]$Matches[5]
+    $first=[long]$Matches[6]; $last=[long]$Matches[7]
+    if ($at -lt $Back -or $targets -gt $rx -or
+        (!$targets -and ($fast -or $first -or $last)) -or
+        ($targets -and ($first -lt $Back -or $last -lt $first -or $last -gt $at -or $fast -ge $targets))) {
+        throw 'Inconsistent passive timing or counts.'
+    }
+    if (!$events) {
+        if ($Reject -cne 'REJECT kind=0 us=0 irq=0 capture=00 counters=0 flags=0') {throw 'Unmatched rejection.'}
+        return
+    }
+    if ($Reject -cnotmatch '^REJECT kind=2 us=(\d+) irq=40 capture=45 counters=0 flags=4$') {
+        throw 'Unclassified rejection. Inspect the passive snapshot.'
+    }
+    $when=[long]$Matches[1]
+    if ($Back -eq $Stop -or $when -le $Back -or $when -gt $at -or $targets -lt 2 -or
+        $fast -ne $targets-1 -or $last -le $first -or $last-$first -ge 1000*($targets-1)) {
+        throw 'Unclassified post-return event or ambiguous boundary.'
+    }
+    # postRx counts every frame after confirmed passive return. The
+    # repeated target train is a subset. Preserve others for manual review.
+    return @{Other=$rx-$targets; Events=$events; Delay=$when-$Back; Targets=$targets; Fast=$fast}
+}
+
+. (Join-Path $PSScriptRoot 'parser.ps1')
+. (Join-Path $PSScriptRoot 'history.ps1')
+. (Join-Path $PSScriptRoot 'diagnosis.ps1')
+# Closed-file evidence only. No device access or control decisions.
+function Get-ReadReview {
+    param([Parameter(Mandatory)][string]$Folder)
+    $ErrorActionPreference='Stop'
+    $context=''
+    try {
+        $lines=[IO.File]::ReadAllLines((Resolve-Path -LiteralPath (Join-Path $Folder 'raw.txt')).Path)
+        function Get-EvidenceRow([string]$Label,[string]$Pattern) {
+            $found=@($lines -cmatch $Pattern)
+            if ($found.Count -ne 1) { throw "Expected one $Label row, found $($found.Count)." }
+            return [regex]::Match($found[0],$Pattern).Groups
+        }
+        # Never use an earlier successful report when the current one is incomplete.
+        if (@($lines -cmatch '^BEGIN ').Count -ne 1 -or @($lines -cmatch '^END ').Count -ne 1) {
+            return 'Read review incomplete. No single complete stop report. Preserve the raw log.'
+        }
+        $begin=Get-EvidenceRow BEGIN '^BEGIN (r29) route=(\d+) limit=(\d+) attempted=([01])$'
+        $version=$begin[1].Value
+        $limit=[int]$begin[3].Value
+        $end=Get-EvidenceRow END "^END $version rows=(\d+)$"
+        $result=Get-EvidenceRow result "^$version (.+) attempts=(\d+) valid=(\d+) reason=(\d+) peak_us=(\d+)$"
+        $state=$result[1].Value
+        $attempts=[int]$result[2].Value
+        $valid=[int]$result[3].Value
+        $transfer=Get-EvidenceRow TRANSFER '^TRANSFER joined=(\d+) arm=(\d+) stop=(\d+) rx=(\d+) clients=(\d+) submitted=(\d+) confirmed=(\d+)$'
+        $joined=[long]$transfer[1].Value
+        $arm=[long]$transfer[2].Value
+        $stop=[long]$transfer[3].Value
+        $submitted=[int]$transfer[6].Value
+        $confirmed=[int]$transfer[7].Value
+        $context="$version $state. $valid of $attempts replies accepted. $confirmed of $submitted submitted frames confirmed."
+        $header=[array]::IndexOf($lines,'n,submit0,done0,submit1,done1,rx_us,response_hex')
+        $rows=@($lines -cmatch '^\d+,')
+        $samples=@($lines -cmatch "^$version SAMPLE ")
+        if ($header -lt 0 -or $lines[-1] -cne $end[0].Value -or [int]$end[1].Value -ne $attempts -or
+            $rows.Count -ne $attempts -or $valid -gt $attempts -or $attempts -gt $limit -or
+            $confirmed -gt $submitted -or $submitted -gt 2*$attempts+@($lines -cmatch '^GAPTRACE sent=').Count+@($lines -cmatch "^PRIOR ").Count+1 -or $confirmed -lt 2*$valid) {
+            throw 'Inconsistent report boundaries or transmission totals.'
+        }
+        if ($state -ceq 'COMPLETE' -and ($lines -cmatch '^TERMINAL ')) { throw 'Unexpected terminal error.' }
+        $usbNote=''
+        $usbRows=@($lines -cmatch '^USB_STATUS dips=\d+ recovered=\d+ longest_us=\d+ last_pair=\d+ phase=\d+$')
+        if ($usbRows.Count -eq 1) { $usbNote=" $($usbRows[0])" }
+        if ($state -cne 'COMPLETE') {
+            $txTrace=@($lines -cmatch '^TRACE r7jT TXFAIL ') -join ' '
+            $prior=[bool]($lines -cmatch '^RECOVERY event=[1-9]\d* ')
+            $diagnosis=Get-StopExplanation $state ([int]$result[4].Value) $transfer[0].Value $txTrace $prior (@($lines -cmatch '^ARB ') -join ' ') (@($lines -cmatch '^TERMINAL ') -join ' ')
+            $why=if ($state -in 'NOT AT IDLE','ENGINE RUNNING' -and $attempts -gt 0 -and
+                         $rows[-1] -cmatch ',0781[0-9A-F]{8}([0-9A-F]{2})([0-9A-F]{2})$') {
+                     $unexpected=[Convert]::ToInt32($Matches[2]+$Matches[1],16)
+                     "The last response reported $unexpected RPM and was excluded."
+                 }
+                 elseif ($diagnosis) { $diagnosis }
+                 elseif ($confirmed -lt $submitted) { 'Check final frame and recovery history. Submission totals include recovered losses and ACK misses.' }
+                 else { 'Check the stop reason and final transaction.' }
+            $prefix=''
+            $supply=@($lines -cmatch '^SUPPLY cause=[A-Z_]+ flags=-?\d+ cfg=-?\d+ vin_mv=-?\d+ rail_mv=-?\d+$')
+            if ($supply.Count -eq 1) { $why="$($supply[0]) (-1 means unmeasured). $why" }
+            $waitRows=@($lines -cmatch '^RXWAIT ')
+            if ($waitRows.Count -eq 1) { $why+=" $($waitRows[0])" }
+            if ($limit -eq 18000 -and $valid) {
+                try { $prefix=' '+(Get-StoppedPairs $lines $arm $stop $valid $confirmed $submitted) }
+                catch { $prefix=" Paired span unverified. $($_.Exception.Message)" }
+            }
+            $gate=@($lines -cmatch '^GATE cause=[A-Z]+ retry=[01] irq=[0-9A-F]+ status=[0-9A-F]+ age=\d+ waits=\d+$')
+            if ($gate.Count -eq 1) { $why="$($gate[0]) $why" }
+            return "Read review stopped. $context $why$prefix$usbNote"
+        }
+
+        $records=@{Back=[long](Get-EvidenceRow BACK '^PASSIVE_RETURN us=(\d+)$')[1].Value}
+        $records.Early=@($lines -cmatch '^EARLY\b')
+        foreach ($row in $lines -cmatch '^(GAPTRACE|GAP|PAUSES)\b') {
+            if (!(Add-PauseRecord $records $row)) { throw 'Unexpected pause record.' }
+        }
+        foreach ($row in $lines -cmatch '^(RXWAIT|NORMAL|ARB|RECOVERY|TRACE r7jT ERROR|TRACE r7jT TXFAIL)\b') {
+            $null=$row -cmatch '^(RXWAIT|NORMAL|ARB|RECOVERY|TRACE r7jT ERROR|TRACE r7jT TXFAIL)\b'
+            if ($records.ContainsKey($Matches[1])) { throw 'Duplicate recovery evidence.' }
+            $records[$Matches[1]]=$row
+        }
+        $prior=@($lines -cmatch '^PRIOR\b')
+        if ($prior.Count -and [array]::IndexOf($lines,$prior[-1]) -ge [array]::IndexOf($lines,$records.ARB)) {
+            throw 'Misordered recovery evidence.'
+        }
+        $history=Get-RecoveryHistory $records $prior $arm $valid
+        $nArb=$history.TotalLoss
+        if ($confirmed -ne 2*$valid -or $submitted -ne $confirmed+$nArb+$history.Misses) { throw 'Unexpected issue or arbitration count.' }
+        $mode='OFF'
+        if ($version -in 'r8','r29') { $mode=(Get-EvidenceRow PROFILE '^PROFILE mode=(OFF|IDLE|EXT)$')[1].Value }
+        $expected=if ($mode -eq 'EXT') {18000} elseif ($mode -eq 'IDLE') {1200} else {120}
+        $extended=$mode -ceq 'EXT'
+        if ($extended) {
+            # PRIOR can arrive after any complete pair, never inside one.
+            Assert-MissRows $lines $history
+            $stream=[string[]]@($lines -cnotmatch '^(PRIOR|MISS|REST|WAIT|GAP|GAPTRACE)\b')
+            $firstSample=[array]::IndexOf($stream,$samples[0])
+            if ($prior.Count -or $history.Gap) {
+                $paired=0
+                foreach ($line in $lines) {
+                    if ($line -clike 'BEGIN *') {break}
+                    if ($line -cmatch '^\d+,') {++$paired; $pending=$false}
+                    if ($line -clike 'r29 SAMPLE *') {$pending=$true}
+                    if ($line -cmatch '^(?:MISS|REST) n=(\d+) ' -and ($pending -or [int]$Matches[1] -ne $paired)) {throw 'Misplaced ACK interruption.'}
+                    if ($line -cmatch '^PRIOR n=(\d+) ' -and ($pending -or [int]$Matches[1] -gt $paired)) {throw 'Premature loss history.'}
+                }
+            }
+            if ($arm-$joined -ge 3000000) { throw 'Normal link timeout.' }
+            if ($firstSample -ne [array]::IndexOf($stream,"r29 STAGE ARMED us=$arm mode=EXT")+1 -or
+                $firstSample+2*$valid -ne [array]::IndexOf($stream,$begin[0].Value)-1 -or
+                $valid -lt 1200 -or $valid -ge $expected) { throw 'Incomplete extended stream.' }
+        }
+        if ($limit -ne $expected -or (!$extended -and $valid -ne $limit) -or $attempts -ne $valid -or $samples.Count -ne $valid -or
+            $result[4].Value -ne '0' -or $begin[2].Value -ne '0' -or $begin[4].Value -ne '1' -or
+            $transfer[5].Value -ne '0' -or !($joined -gt 0 -and $joined -lt $arm -and $arm -lt $stop)) {
+            throw 'Incomplete series, unexpected timing, route or competing client.'
+        }
+        $ack=Get-EvidenceRow ACK "^$version STAGE ACK us=(\d+) mode=400040$"
+        $offer=Get-EvidenceRow OFFER '^OFFER withdrawn=([0-9]|[1-3][0-9]) events=(\d+) last=(\d+) qualified=1 selected=([1-9]\d?)$'
+        $windowRow=Get-EvidenceRow ACK_WINDOW '^ACK_WINDOW fast=(\d+) repeat=(\d+) start=(\d+) last=(\d+)$'
+        $fast=[int]$windowRow[1].Value
+        $repeatAt=[long]$windowRow[2].Value
+        $from=[long]$windowRow[3].Value
+        $through=[long]$windowRow[4].Value
+        $renew=[int]$offer[1].Value
+        $selected=[int]$offer[4].Value
+        if ($selected -gt $renew+1) {throw 'Unknown B offer.'}
+        $events=[long]$offer[2].Value
+        $lastEvent=[long]$offer[3].Value
+        $edges=@($lines -cmatch "^$version STAGE (WAIT|READY) ")
+        if ($edges.Count -ne 1+2*$renew -or ($renew -and !$extended) -or
+            @($lines -cmatch '^OFFER ').Count -ne 1) {throw 'Missing offer evidence.'}
+        $prev=[long]$ack[1].Value
+        for ($j=0;$j -lt $edges.Count;$j++) {
+            $kind=if($j%2){'WAIT'}else{'READY'}
+            if ($edges[$j] -cnotmatch "^$version STAGE $kind us=(\d+)$" -or [long]$Matches[1] -le $prev) {throw 'Bad prompt order.'}
+            $prev=[long]$Matches[1]
+            if ($j -and !($j%2) -and $prev-$waitStamp -lt 500000) {throw 'Invalid requalification interval.'}
+            if ($j%2) { $waitStamp=$prev }
+
+        }
+        if (($events -and ($lastEvent -lt [long]$ack[1].Value -or $prev-$lastEvent -lt 500000 -or
+            $from -le $lastEvent -or $through-$from -lt 500000 -or $through -gt $prev -or $prev-$through -ge 200000)) -or
+            (!$events -and $lastEvent)) {throw 'Unqualified ACK history.'}
+        if (@($lines -cmatch '^ACK_WINDOW\b').Count -ne 1 -or
+            (!$fast -and $repeatAt) -or ($fast -and (!$extended -or $repeatAt -lt [long]$ack[1].Value -or
+                $from -le [Math]::Max($repeatAt,$lastEvent) -or $through-$from -lt 500000 -or
+                $through -gt $prev -or $prev-$through -ge 200000))) {throw 'Invalid repeat recovery window.'}
+        $ready=@(0,@{Value=$prev})
+        $armLine="$version STAGE ARMED us=$arm"
+        if ($version -in 'r8','r29') { $armLine+=" mode=$mode" }
+        if ([long]$ack[1].Value -ge [long]$ready[1].Value -or [long]$ready[1].Value -ge $joined -or
+            $lines -cnotcontains "$version STAGE NORMAL us=$joined" -or $lines -cnotcontains $armLine -or
+            @($lines -cmatch "^$version STAGE ").Count -ne 4+2*$renew) {
+            throw 'Missing or inconsistent ACK and arming stages.'
+        }
+        $null=Get-EvidenceRow TIMING "^TIMING $version old=\d+ rejected=0 stamp=\d+ callback=\d+ faults=0$"
+        $null=Get-EvidenceRow RESTRICT "^RESTRICT us=$($ack[1].Value) mode=400040 .+ fast=$fast .+ events=$events "
+        $null=Get-EvidenceRow NORMAL '^NORMAL cbb=\d+ fastSame=\d+ '
+        $recoveryNote=''
+        $qualified=0L
+        if ($version -eq 'r29') {
+            foreach ($tag in 'DRIVER','RECOVERY','REJECT','POST','PASSIVE_RETURN','TIMING','TRANSFER','PROFILE','RESTRICT','NORMAL') {
+                if (@($lines -cmatch "^$tag\b").Count -ne 1) { throw "Missing or duplicate $tag evidence." }
+            }
+            if (@($lines -cmatch '^TRACE ').Count -ne 2 -or
+                @($lines -cmatch '^RXCOUNT n=0 ').Count -ne 1 -or
+                @($lines -cmatch '^r29 .* attempts=').Count -ne 1 -or
+                @($lines -cmatch '^r29 SAMPLE ').Count -ne $valid) { throw 'Ambiguous candidate evidence.' }
+            $null=Get-EvidenceRow DRIVER "^DRIVER issued=$submitted veto=0 retired=1$"
+            if (!$nArb -and !$history.Misses) { $null=Get-EvidenceRow TXFAIL '^TRACE r7jT TXFAIL us=0 hal=0 pre=0 capture=0 counts=0 tx=0 status=0$' }
+            $rec=Get-EvidenceRow RECOVERY '^RECOVERY event=(\d+) clear=(\d+) qualified=(\d+) targets=(\d+) first=(\d+) last=(\d+) errors=(\d+) priorTx=(\d+)$'
+            $eventAt=[long]$rec[1].Value
+            $joining=$eventAt -gt 0 -and $eventAt -lt $arm
+            if ($eventAt -and (!$extended -and ($events -or $joining))) {
+                throw 'Incompatible early recovery.'
+            }
+            if ($history.WaitCount) { $recoveryNote+=" Receive errors while awaiting replies: $($history.WaitCount)." }
+            if ($history.Gap -or $nArb -or $history.WaitCount) {
+                if (!$extended) { throw 'Recovery requires EXT.' }
+                $null=Get-EvidenceRow TXCOUNT "^RXCOUNT n=0 .+ tx=$confirmed "
+                if ($history.Gap) { $recoveryNote+=" Requalified between reads after $($history.Order -join ',')." }
+                if ($history.Misses) { $recoveryNote+=" Abandoned first frames after ACK errors: $($history.Misses)." }
+                if ($nArb -eq 1) {
+                    $one=@($history.Losses.Keys)[0]
+                    $recoveryNote+=" One arbitration loss at read $one, frame $($history.Losses[$one][0].Part+1). Retry outcome recorded."
+                } elseif ($nArb) { $recoveryNote+=" $nArb arbitration losses recovered." }
+            }
+            if (!$eventAt) {
+                if ($rec[0].Value -cne 'RECOVERY event=0 clear=0 qualified=0 targets=0 first=0 last=0 errors=0 priorTx=0') { throw 'Unexpected recovery fields.' }
+            } else {
+                $err=Get-EvidenceRow ERROR '^TRACE r7jT ERROR us=(\d+) (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=([0-9A-F]{1,8}) counts=1 tx=8888 status=([0-9A-F]{1,8})$'
+                $at=[long]$err[1].Value
+                if ($history.LastIrq) {
+                    if (!$extended -or $at -lt $joined) {throw 'Invalid initial IRQ.'}
+                    $at=$history.LastIrq
+                }
+                $clear=[long]$rec[2].Value
+                $qualified=[long]$rec[3].Value
+                $targets=[long]$rec[4].Value
+                $firstRx=[long]$rec[5].Value
+                $lastTarget=[long]$rec[6].Value
+                $normal=Get-EvidenceRow targets '^NORMAL cbb=(\d+) fastSame=\d+ '
+                # The first ACK frame may predate timestamp verification. It
+                # counts in RESTRICT, never towards the recovery interval.
+                $clock=Get-EvidenceRow stamp '^TIMING r29 .* stamp=([1-9]\d*) callback=(\d+) faults=0$'
+                $restricted=Get-EvidenceRow ackTargets '^RESTRICT us=\d+ mode=400040 rx=\d+ cbb=(\d+) '
+                $pre=Get-EvidenceRow preTargets '^CAD phase=1 n=(\d+) first=\d+ last=(\d+) '
+                $before=Get-EvidenceRow before '^RXCOUNT n=1 us=(\d+) hw0=\d+ hw1=\d+ tx=0 seen=\d+ matched=0 queued=0 taken=0 '
+                $null=Get-EvidenceRow after "^RXCOUNT n=0 us=\d+ hw0=\d+ hw1=\d+ tx=$confirmed "
+                if ($joining) {
+                    $cadence=Get-EvidenceRow preWindow '^CAD phase=1 n=\d+ first=(\d+) last=\d+ '
+                    $firstNormal=[long]$cadence[1].Value
+                    if ($firstNormal -lt $joined -or $firstNormal -gt $firstRx -or
+                        [long]$pre[1].Value -lt $targets+1 -or [long]$before[1].Value -lt $arm) {
+                        throw 'Missing normal or restricted window before recovery.'
+                    }
+                }
+                if ($mode -cnotin 'IDLE','EXT' -or $err[2].Value -cnotmatch '(?:[0-58-9][0-9A-F])$' -or
+                    (!$extended -and $err[2].Value -cnotmatch '83$') -or
+                    ([Convert]::ToUInt32($err[3].Value,16) -band 0x1ffff) -ne 0x1001c -or
+                    $eventAt -lt $at -or (!$extended -and $eventAt-$at -gt 100) -or
+                    ($joining -and ($at -lt $joined -or $eventAt-$joined -ge 3000000 -or $qualified -gt $arm)) -or
+                    (!$joining -and ($at -lt $arm -or $eventAt-$arm -ge $(if ($extended) {3000000} else {200000}))) -or
+                    $clear -le $eventAt -or  $clear-$eventAt -ge $(if ($extended) {3000000} else {50000}) -or $firstRx -le $clear -or $firstRx-$clear -ge 200000 -or
+                    $qualified-$firstRx -lt 500000 -or (!$extended -and $qualified-$eventAt -ge 750000) -or $qualified -gt $stop -or
+                    $lastTarget -lt $firstRx -or $qualified -lt $lastTarget -or $qualified-$lastTarget -ge 50000 -or
+                    [long]$before[1].Value -lt $qualified -or [long]$pre[2].Value -lt $lastTarget -or
+                    [long]$clock[1].Value -lt $targets -or [long]$clock[1].Value+[long]$clock[2].Value -ne [long]$normal[1].Value+[long]$restricted[1].Value -or
+                    $targets -lt $(if ($extended) {2} else {40}) -or $targets -gt [long]$pre[1].Value -or [long]$pre[1].Value -gt [long]$normal[1].Value -or
+                    [int]$rec[7].Value -lt 1 -or $rec[8].Value -ne '0') {
+                    throw 'Recovery outside the pre-request recovery window.'
+                }
+                $recoveryNote=" Recovered before transmission after $($rec[7].Value) receive event(s). Last receive event at $at us, REC 1, TEC 0. Qualified with $targets targets.$recoveryNote"
+            }
+        } else {
+            foreach ($kind in 'ERROR','TXFAIL') {
+                $null=Get-EvidenceRow $kind "^TRACE \S+ $kind us=0 hal=0 "
+            }
+        }
+        $null=Get-EvidenceRow RXCOUNT "^RXCOUNT n=0 .+ matched=$valid queued=$valid taken=$valid "
+        $samplePattern="^$version SAMPLE n=(\d+) us=(\d+) coolant=(\d+)" + $(if ($version -in 'r8','r29') {' rpm=(\d+) mv=(\d+)$'} else {'$'})
+        $autoMode=$mode -ceq 'EXT'
+        $window=250000L
+        $due=500000L
+        if ($autoMode) {
+            $samplePattern='^r29 SAMPLE n=(\d+) us=(\d+) coolant=(\d+) rpm=(\d+) mv=(\d+) hz=(\d+) next=(\d+) cost=(\d+) move=(\d+) why=(\d{1,3}) lag=(\d{1,9})$'
+            $window=1500000L
+            $plan=New-RateState
+            $rates='10'
+        }
+        $lateStarts=[Collections.Generic.List[long]]::new()
+        $intervals=[Collections.Generic.List[long]]::new()
+        $minMv=5000; $maxMv=0
+        $low=65535; $high=0; $peak=0; $lastStart=0L; $lastRx=0L; $drained=0
+        $minRpm=65535; $maxRpm=0; $previousIdle=$false; $excursions=0
+        for ($i=1;$i -le $valid;$i++) {
+            if ($extended) {
+                $pos=$firstSample+2*($i-1)
+                if ($stream[$pos] -cne $samples[$i-1] -or $stream[$pos+1] -cne $rows[$i-1]) { throw "Out-of-order pair $i." }
+            } elseif ($lines[$header+$i] -cne $rows[$i-1]) { throw "Misplaced reply $i." }
+            if ($rows[$i-1] -cnotmatch '^(\d+),(\d+),(\d+),(\d+),(\d+),(\d+),(0781[0-9A-F]{12})$') {
+                throw "Malformed Read B row $i."
+            }
+            $start=[long]$Matches[2]; $first=[long]$Matches[3]; $second=[long]$Matches[4]
+            $done=[long]$Matches[5]; $rx=[long]$Matches[6]
+            if ([int]$Matches[1] -ne $i -or $start -lt $due -or ($lastRx -and $rx-$lastRx -ge 750000 -and $rx-$start -lt 500000 -and !$history.Gaps.ContainsKey(($i-1)) -and !$plan.Late) -or $start -le $lastRx -or
+                $first -lt $start -or $second-$first -lt 450 -or $done -lt $second -or
+                ($extended -and $done-$start -ge 40000) -or $rx -le $done -or $rx-$start -ge $window -or $arm+$rx -gt $stop) { throw "Timing mismatch at read $i." }
+            if (($i -eq $history.WaitN -and ($history.WaitFirst -le $arm+$done -or $history.WaitFirst -gt $arm+$rx)) -or
+                ($i -eq $history.WaitEnd -and ($history.WaitLast -le $arm+$done -or $history.WaitLast -gt $arm+$rx))) {
+                throw "Receive IRQ outside reply window at $i."
+            }
+            $bytes=[Convert]::FromHexString($Matches[7])
+            if ($history.Gaps.ContainsKey($i)) {
+                $miss=$history.Gaps[$i].Sent
+                if ($miss -and ($miss -le $rx -or $miss -lt $due -or $miss+$arm -ge $history.Gaps[$i].At)) {throw 'Miss outside slot.'}
+                if ($history.Gaps[$i].At -le $arm+$rx) { throw 'Invalid gap event time.' }
+            }
+            if ($history.Gaps.ContainsKey(($i-1)) -and $arm+$start -lt $history.Gaps[($i-1)].Qualified) { throw 'Early restart.' }
+            foreach ($loss in $history.Losses[$i]) {
+                if ($loss.Abandoned) {continue}
+                $partArb=$loss.Part; $retry=$loss.Retry; $lost=$loss.Lost
+                $original=if ($partArb) {$second} else {$start}
+                $completion=if ($partArb) {$done} else {$first}
+                $delay=$arm+$retry-$lost
+                if ($lost -le $arm+$original -or $delay -lt 350 -or $retry -ge $completion -or $retry -ge $start+40000 -or
+                    ($loss.Done -and $loss.Done -ne $completion)) {throw 'Inconsistent arbitration timing.'}
+            }
+            $raw=[int]$bytes[2]+256*$bytes[3]
+            $rpm=[int]$bytes[6]+256*$bytes[7]
+            $inBand=$rpm -ge 600 -and $rpm -le 1800
+            $isolated=$extended -and $previousIdle -and $rpm -gt 0 -and !$inBand
+            $mv=[int][Math]::Floor((([int]$bytes[4]+256*$bytes[5])*5000+32767)/65535)
+            if ($samples[$i-1] -cnotmatch $samplePattern -or [int]$Matches[1] -ne $i -or
+                [long]$Matches[2] -ne $arm+$rx -or [int]$Matches[3] -ne $raw -or
+                ($version -in 'r8','r29' -and ([int]$Matches[4] -ne $rpm -or [int]$Matches[5] -ne $mv)) -or
+                ($mode -eq 'OFF' -and $rpm) -or ($mode -in 'IDLE','EXT' -and !$inBand -and !$isolated)) {
+                throw "Raw response and live sample disagree or unexpected RPM at read $i."
+            }
+            if ($isolated) { ++$excursions }
+            $previousIdle=$inBand
+            if ($i -eq 1) {
+                if ($qualified -and ($arm+$start -lt [long]$before[1].Value -or $start -ge $(if ($extended) {3000000} else {1000000}))) { throw "First request outside recovery window." }
+                $firstStart=$start
+            }
+            if ($lastRx) { $intervals.Add($rx-$lastRx) }
+            $minMv=[Math]::Min($minMv,$mv); $maxMv=[Math]::Max($maxMv,$mv)
+            if ($autoMode) {
+                $rate=[int]$Matches[6]; $next=[int]$Matches[7]; $why=[int]$Matches[10]
+                if ([long]$Matches[8] -ne $rx-$start -or
+                    [bool]($why -band 4) -ne [bool]$history.Losses[$i] -or
+                    [bool]($why -band 8) -ne $history.Gaps.ContainsKey(($i-1)) -or
+                    !(Test-ReadRate $plan $rx ($rx-$start) $rate $next $Matches[9] $why $Matches[11] $(if ($why -band 8) {$history.Gaps[($i-1)].At-$arm} else {0L})) -or
+                    $plan.Finished -ne ($i -eq $valid)) { throw "Read B schedule mismatch at $i." }
+                if ($why -band 128) { $drained++ }
+                if ($next -ne $rate) { $rates+=" -> $next (#$i reason $why)" }
+                if ($i -gt 1) { $lateStarts.Add($start-$due) }
+                $due=$plan.Due
+            } else { $due=$start+500000 }
+            if (!$lastRx) { $firstReply=$rx }
+            $lastStart=$start; $lastRx=$rx
+            $low=[Math]::Min($low,$raw); $high=[Math]::Max($high,$raw)
+            $minRpm=[Math]::Min($minRpm,$rpm); $maxRpm=[Math]::Max($maxRpm,$rpm)
+            $peak=[Math]::Max([long]$peak,($rx-$done))
+        }
+        if ($peak -ne [long]$result[5].Value) { throw 'Peak response time mismatch.' }
+        $back=[long](Get-EvidenceRow PASSIVE_RETURN '^PASSIVE_RETURN us=(\d+)$')[1].Value
+        $reject=Get-EvidenceRow REJECT '^REJECT kind=(\d+) us=(\d+) '
+        $errorAt=[long]$reject[2].Value
+        if ($version -eq 'r29' -and !$errorAt) {
+            $null=Get-EvidenceRow cleanReject '^REJECT kind=0 us=0 irq=0 capture=00 counters=0 flags=0$'
+        }
+        if ($back -lt $stop -or ($errorAt -and $errorAt -lt $back) -or ([bool]$errorAt -ne [bool][int]$reject[1].Value)) {
+            throw 'Passive return absent or fault before confirmed return.'
+        }
+        if ($version -ne 'r7j') {
+            $post=Get-EvidenceRow POST '^POST us=(\d+) rx=\d+ cbb=\d+ fast=\d+ events=(\d+) '
+            if ([long]$post[1].Value -lt [Math]::Max($back,$errorAt) -or [bool][int]$post[2].Value -ne [bool]$errorAt) {
+                throw 'Inconsistent post-return evidence.'
+            }
+        }
+        $observation=$null
+        if ($version -eq 'r29' -and $extended) {
+            $observation=Get-PassiveObservation (Get-EvidenceRow rejectRow '^REJECT .*')[0].Value (Get-EvidenceRow postRow '^POST .*')[0].Value $back $stop
+        } elseif ($errorAt) { throw "Post-return error $($errorAt-$back) us after listen-only." }
+        if ($stop-$arm-$lastStart -lt 500000 -or $stop-$arm -gt $(if ($extended) {900000000} elseif ($mode -eq 'OFF') {62000000} else {605000000})) {
+            throw 'Invalid final quiet gap or session deadline.'
+        }
+        $returnNote='Passive return confirmed.'
+        if ($observation) {
+            $returnNote="Driver retired and listen-only verified. Passive observation requires review. $($observation.Events) events, first 0x45 at +$($observation.Delay) us, $($observation.Fast) fast repeats among $($observation.Targets) targets, $($observation.Other) other frames."
+        }
+        $hz=1000000.0*($valid-1)/($lastRx-$firstReply)
+        $speeds=if ($minRpm -eq $maxRpm) { "$minRpm RPM" } else { "$minRpm to $maxRpm RPM" }
+        if ($excursions) { $speeds+=" ($excursions isolated idle excursions)" }
+        $stats='{0:F3} Hz. Coolant {1:F1} to {2:F1} °C, last {3:F1} °C. {4}. Peak reply {5} us.' -f $hz,($low*160.0/65535-30),($high*160.0/65535-30),($raw*160.0/65535-30),$speeds,$peak
+        $intervals.Sort()
+        $stats+=' Throttle {0:F3} to {1:F3} V. Reply interval p95 {2:F1} ms, max {3:F1} ms.' -f ($minMv/1000.0),($maxMv/1000.0),($intervals[[int][Math]::Ceiling(0.95*$intervals.Count)-1]/1000.0),($intervals[-1]/1000.0)
+        if ($autoMode) { $stats+=" Target $rates Hz." }
+        $ops=[IO.File]::ReadAllLines((Resolve-Path -LiteralPath (Join-Path $Folder 'operator.txt')).Path)
+        $commands=@($ops -cmatch '^\d+ (manual|timed) ')
+        $timed=$extended -and $commands.Count -and $commands[0] -cmatch '^\d+ timed ACK ONLY$'
+        $method=if ($timed) {'timed'} else {'manual'}
+        $confirmation='operator confirmed stationary idle'
+        if ($timed) { $confirmation+=' and authorised timed ACK and B' }
+        $choice=if ($mode -in 'IDLE','EXT') {$mode} else {"$limit"}
+        if ($fast) { $stats+=" Requalified after $fast restricted repeat(s)." }
+        if ($selected -gt 1) { $choice='EXT '+$selected; $stats+=' B prompt requalified.' }
+        if ($commands.Count -ne 2 -or $commands[0] -cnotmatch "^\d+ $method ACK ONLY$" -or $commands[1] -cnotmatch "^\d+ $method READ B $choice$" -or
+            @($ops -cmatch '^\d+ STOP$').Count) { throw 'Check operator commands and any STOP request.' }
+        if (!$timed -and $mode -in 'IDLE','EXT') {
+            $idle=@($ops -cmatch '^\d+ operator confirmed stationary idle$')
+            if ($idle.Count -ne 1 -or [array]::IndexOf($ops,$idle[0]) -ge [array]::IndexOf($ops,$commands[0]) -or
+                [long]($idle[0].Split(' ')[0]) -ge [long]($commands[0].Split(' ')[0])) {
+                throw 'Missing or late stationary idle confirmation before ACK.'
+            }
+        }
+        if ($extended) {
+            $auto=@($ops -cmatch '^\d+ passive observation started on quiet USB$').Count -eq 1
+            $opening=if ($auto) {'passive observation started on quiet USB'} else {'passive observation started limit_ms=120000'}
+            if ($timed -and !$auto) { throw 'Missing quiet USB observation.' }
+            $expectedEvents=@($opening,$confirmation,
+                "$method ACK ONLY",'restricted mode confirmed','Read B ready / no request',"$method READ B $choice",
+                'ignition off cue - Controller stopped')
+            $index=0; $prev=-1L
+            $pausePair=0
+            foreach ($op in $ops) {
+                if ($op -cmatch '^(\d+) (.+)$') {
+                    $ms=[long]$Matches[1]; $message=$Matches[2]
+                    if ($ms -lt $prev) { throw 'Operator time reversal.' }
+                    $prev=$ms
+                    if ($message -cmatch '^deferred display') {
+                        if ($index -ne 6 -or $message -cnotmatch '^deferred display elapsed_ms=(\d{3,6}) pairs=(\d{1,5})$' -or
+                            [int]$Matches[1] -le 250 -or [int]$Matches[1] -gt $ms -or [int]$Matches[2] -le $pausePair -or
+                            [int]$Matches[2] -gt $valid) {
+                            throw 'Unverified display pause.'
+                        }
+                        $pausePair=[int]$Matches[2]
+                        continue
+                    }
+                    if ($message -cmatch '^(cue |deferred |hold cancelled )') { continue }
+                    if ($timed -and $index -eq 2 -and $message -ceq 'operator cancelled Start before ACK') {
+                        $index=1
+                        continue
+                    }
+                    if ($index -ge $expectedEvents.Count -or $message -cne $expectedEvents[$index]) { throw 'Unexpected operator sequence.' }
+                    if ($timed -and $index -eq 1) { $startAt=$ms }
+                    if ($timed -and $index -eq 2 -and $ms -le $startAt) { throw 'Missing Start before ACK.' }
+                    if (!$index) { $observe=$ms }
+                    if ($index -eq 1 -and ($ms-$observe -lt 2000 -or (!$auto -and $ms-$observe -ge 120000))) { throw 'Invalid observation duration.' }
+                    if ($index -eq 2) { $sentAt=$ms }
+                    if ($index -eq 5 -and $ms-$sentAt -ge 19500) { throw 'Late B command.' }
+                    $index++
+                } elseif ($op -cnotmatch '^closed  ') { throw 'Unexpected operator event.' }
+            }
+            $closing="closed  Restricted mode confirmed. Read B ready seen. Samples $valid. COMPLETE  valid $valid/$valid"
+            if ($eventAt) { $closing+=' Early CAN error recorded. Check saved review.' }
+            if ($history.Gap) { $closing+=' Between-read interruption recorded. Check saved review.' }
+            if ($nArb) { $closing+=' Arbitration event recorded. Check saved review.' }
+            if ($drained) {
+                $closing+=" Late replies excluded $drained."
+                $stats+=" $drained late replies retained for audit only. Statistics include all matched transactions."
+            }
+            $closing+=(' Last {0:F1} C.' -f ($raw*160.0/65535-30))
+            if ($observation) { $closing+=" Review post-return log ($($observation.Events) errors)." }
+            else { $closing+=' Passive return confirmed.' }
+            if ($index -ne $expectedEvents.Count -or @($ops -cmatch '^closed ').Count -ne 1 -or $ops[-1] -cne $closing) { throw 'Incomplete operator record or mismatched last reading.' }
+            $stats+=(' Duration {0:F3} s. Checkpoint 1200 reached.' -f (($stop-$arm)/1000000.0))
+        }
+        if ($lateStarts.Count) {
+            $lateStarts.Sort()
+            $stats+=(' Poll start lateness incl. recovery p95 {0} us, max {1} us.' -f $lateStarts[[int][Math]::Ceiling(0.95*$lateStarts.Count)-1],$lateStarts[-1])
+        }
+        $lcd=@($lines -cmatch '^LCD fb=[01] bursts=\d+ px=\d+ push_us=\d+ max_push_us=\d+ max_drive_us=\d+ max_draw_us=\d+ stack=\d+ psram=\d+ heap=\d+$')
+        if ($lcd.Count -eq 1 -and @($lines -cmatch '^LCD ').Count -eq 1) { $stats+=" $($lcd[0])." }
+        else { $stats+=' LCD measurements unavailable.' }
+        $verdict=if ($observation) {'Acquisition matched with passive events.'} else {'Read review matched.'}
+        return "$verdict $version $mode, $valid/$attempts replies and $confirmed/$submitted frame confirmations. $stats $returnNote$recoveryNote$usbNote"
+    } catch {
+        return "Read review unverified. $context $($_.Exception.Message)"
+    }
+}
