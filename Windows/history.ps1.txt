@@ -1,0 +1,197 @@
+# Shared by the end cue and the closed-file review. No serial access.
+function Add-PauseRecord($r,$line) {
+    if ($r.PAUSES -or $r.ARB) { return $false }
+    if ($line -cmatch '^PAUSES ') {
+        $r.PAUSES=$line
+    } elseif ($line -cmatch '^GAP ') {
+        if (!$r.GapRows) { $r.GapRows=@() }
+
+        $r.GAP=$line
+        $r.GapRows+=@{Row=$line; Trace=''}
+    } elseif ($line -cmatch '^GAPTRACE ' -and $r.GapRows -and !$r.GapRows[-1].Trace) {
+        $r.GapRows[-1].Trace=$line
+    } else { return $false }
+    return $true
+}
+function Get-RecoveryHistory($r,$prior,[long]$arm,[int]$valid) {
+    $losses=@{}; $totalLoss=0; $lastPart=-1; $openChain=$false
+    $initial=0L; $errors=0; $lastIrq=0L
+    $firstLost=0L
+    $gap=0; $bus=0; $at=0L; $qualified=0L
+    if ($r.RECOVERY -cne 'RECOVERY event=0 clear=0 qualified=0 targets=0 first=0 last=0 errors=0 priorTx=0') {
+        if ($r.RECOVERY -cnotmatch '^RECOVERY event=([1-9]\d{0,17}) clear=(\d{1,18}) qualified=(\d{1,18}) targets=(\d{1,9}) first=\d+ last=\d+ errors=([1-9]\d?) priorTx=0$' -or
+            [long]$Matches[1] -ge [long]$Matches[2] -or [long]$Matches[2] -ge [long]$Matches[3] -or
+            [int]$Matches[4] -lt 2) { throw 'Invalid early recovery.' }
+        $initial=[long]$Matches[3]
+        $event=[long]$Matches[1]; $clear=[long]$Matches[2]; $errors=[int]$Matches[5]
+        if ($errors -gt 32 -or ($errors -gt 1 -and $r.Early.Count -ne $errors)) {throw 'Missing early history.'}
+        if ($errors -gt 1) {
+            $seq=0; $end=0L
+            foreach ($item in $r.Early) {
+                $seq++
+                if ($item -cnotmatch '^EARLY n=(\d+) irq=(\d{1,18}) event=(\d{1,18}) clear=(\d{1,18}) qualified=(\d{1,18}) capture=([0-9A-F]{0,6}(?:[0-58-9][0-9A-F])) status=([0-9A-F]{1,8})$') {throw 'Early trace format.'}
+                $lastIrq=[long]$Matches[2]; $ev=[long]$Matches[3]; $z=[long]$Matches[4]; $q=[long]$Matches[5]
+                if ([int]$Matches[1] -ne $seq -or $lastIrq -le $end -or $ev -lt $lastIrq -or
+                    (!$z -and ($q -or $seq -eq $errors)) -or ($z -and $z -le $ev) -or  $z-$ev -ge 3000000 -or ($q -and ($q-$z -lt 500000 -or $q-$ev -ge 3000000)) -or
+                    ($ev -lt $arm -and ($z -gt $arm -or $q -gt $arm)) -or ($ev -ge $arm -and $ev-$arm -ge 3000000) -or
+                    ([Convert]::ToUInt32($Matches[7],16) -band 0x1ffff) -ne 0x1001c) {throw 'Early trace timing.'}
+                if ($seq -eq 1) {
+                    $firstIrq=$lastIrq
+                    if ($r['TRACE r7jT ERROR'] -cnotmatch "^TRACE r7jT ERROR us=$firstIrq (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=$($Matches[6]) counts=1 tx=8888 status=$($Matches[7])$") {throw 'First IRQ mismatch.'}
+                }
+                $end=[Math]::Max($ev,[Math]::Max($z,$q))
+            }
+            if ($ev -ne $event -or $z -ne $clear -or $q -ne $initial) {throw 'Final IRQ mismatch.'}
+        }
+        if ($r['TRACE r7jT ERROR'] -cnotmatch '^TRACE r7jT ERROR us=[1-9]\d* (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=[0-9A-F]{0,6}(?:[0-58-9][0-9A-F]) counts=1 tx=8888 status=[0-9A-F]+$') { throw 'Early error trace.' }
+    }
+    if ($errors -le 1 -and $r.Early.Count) { throw 'Unexpected early history.' }
+    $headers=@{}; $markers=@(); $tec=0; $lastMiss=0; $missCount=0; $firstMiss=0L; $firstLost=0L; $missTrace=""; $gaps=@{}; $order=@(); $repeats=0
+    $firstBusAt=0L; $firstTrace=''; $firstQualified=0L
+    foreach ($entry in $r.GapRows) {
+        $previousGap=$gap; $previousDone=$qualified
+        if ($entry.Row -cnotmatch '^GAP n=(\d{1,5}) bus=([01]) at=(\d{1,18}) clear=(\d{1,18}) first=(\d{1,18}) last=(\d{1,18}) qualified=(\d{1,18}) targets=(\d{1,9}) tx=(\d{1,5}) errors=(\d{1,9}) repeats=(\d{1,9}) extraRx=(\d{1,9})$') { throw 'Gap format.' }
+        $gap=[int]$Matches[1]; $bus=[int]$Matches[2]; $at=[long]$Matches[3]
+        $zero=[long]$Matches[4]; $first=[long]$Matches[5]; $last=[long]$Matches[6]; $qualified=[long]$Matches[7]
+        if ($previousGap -and ($gap -lt $previousGap -or $at -le $previousDone)) {throw 'Closely spaced pauses.'}
+        if (!$bus -and [int]$Matches[12]) { throw 'Missing receive trace.' }
+        $errors+=$bus+[int]$Matches[12]
+        $repeats+=[int]$Matches[11]
+        $again=$gaps.ContainsKey($gap)
+        if ($again) {
+            if (!$bus -or !$entry.Trace.StartsWith('GAPTRACE sent=')) {throw 'Overlapping gaps.'}
+            $gaps[$gap].Qualified=$qualified
+        } else { $gaps[$gap]=@{At=$at; Qualified=$qualified} }
+        if ($entry.Trace -cnotlike 'GAPTRACE sent=*') { $markers+="REST n=$gap at=$($at-$arm)" }
+        $order+=$gap
+        if ($gap -lt 1 -or $gap -ge $valid -or $at -le $arm -or $at -le $initial -or
+             $at-$arm -ge 898470000 -or $zero -le $at -or 
+            $first -le $zero -or $last-$first -lt 5000 -or
+            ($entry.Trace -clike 'GAPTRACE sent=*' -and $qualified-$at -lt 1000000) -or $qualified -lt $last -or $qualified-$last -ge 200000 -or
+            [int]$Matches[8] -lt 2 -or
+            [int]$Matches[9] -ne 2*$gap -or [int]$Matches[10] -ne $errors) {throw 'Gap qualification.'}
+        if ($bus) {
+            if ($entry.Trace -cmatch '^GAPTRACE sent=([1-9]\d{0,8}) negative=([1-9]\d{0,8}) (us=(\d{1,18}) hal=(?:480 pre=84[01]|680 pre=[8C]4[01]) capture=[0-9A-F]{0,6}65 counts=([1-9A-F][0-9A-F]?)0000 tx=8886 status=([0-9A-F]{1,8}))$') {
+                $sent=[long]$Matches[1]; $negative=[long]$Matches[2]
+                $irq=[long]$Matches[4]
+                $tec=[Math]::Max(0,($tec-2*($gap-$lastMiss)))+8
+                if (([Convert]::ToUInt32($Matches[6],16) -band 0x10f42) -ne 0x10000 -or $tec -ne [Convert]::ToInt32($Matches[5],16) -or
+                    ($again -and $arm+$sent -lt $previousDone) -or $arm+$sent -ge $irq -or $irq -gt $at -or $arm+$negative -lt $irq -or
+                    $negative-$sent -ge 40000 -or $arm+$negative -ge $zero) {throw 'First frame timing or counter history.'}
+                if (!$gaps[$gap].Sent) { $gaps[$gap].Sent=$sent }
+                $headers[$gap+1]+=@(@{Sent=$sent; Irq=$irq; Negative=$negative})
+                $markers+="MISS n=$gap at=$($at-$arm)"
+                $short="GAPTRACE $($Matches[3])"
+                if (!$missCount) {
+                    $firstMiss=$irq
+                    $missTrace=$short.Replace('GAPTRACE','TRACE r7jT TXFAIL')
+                }
+                $missCount++
+                $lastMiss=$gap
+                if (!$firstBusAt) { $firstBusAt=$at; $firstTrace=$short; $firstQualified=$qualified }
+                continue
+            }
+
+            if ($entry.Trace -cnotmatch '^GAPTRACE us=(\d{1,18}) (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=[0-9A-F]{0,6}(?:[0-58-9][0-9A-F]) counts=([0-9A-F]{1,8}) tx=888[48] status=([0-9A-F]{1,8})$' -or
+                [long]$Matches[1] -ge $zero -or [long]$Matches[1] -le $arm -or
+                [Convert]::ToUInt32($Matches[2],16) -ne (1+65536*[Math]::Max(0,($tec-2*($gap-$lastMiss)))) -or
+                ([Convert]::ToUInt32($Matches[3],16) -band 0x1ffff) -ne 0x1001c) { throw 'Gap trace.' }
+            if (!$firstBusAt) { $firstBusAt=$at; $firstTrace=$entry.Trace; $firstQualified=$qualified }
+        } else {
+            if ($entry.Trace) { throw 'Unexpected gap trace.' }
+
+        }
+    }
+    if ($gap) {
+        if ($r.PAUSES -cne "PAUSES count=$($order.Count) errors=$errors") {throw 'Pause totals.'}
+    } elseif ($r.PAUSES) { throw 'Unexpected pause summary.' }
+    if ($r.NORMAL -cnotmatch '^NORMAL cbb=(\d+) fastSame=(\d+) held=(\d+) background=(\d+) id=([0-9A-F]{1,8}) dt=(\d{1,3}) ' -or
+        [long]$Matches[2] -ne $repeats+[long]$Matches[3] -or [long]$Matches[2] -gt [long]$Matches[1]) {throw 'Repeat count.'}
+    # RXWAIT counts only IRQs in Await. GAP and PAUSES exclude these.
+    $waitFirst=$waitLast=$beforeLoss=0L
+    $waitN=$waitEnd=$waitCount=0
+    if ($r.RXWAIT) {
+        if ($r.RXWAIT -cnotmatch '^RXWAIT count=([1-9]\d*) n=([1-9]\d*) end=([1-9]\d*) last=(\d+) prior=(\d+) code=([0-9A-F]{2}) (us=(\d+) (?:hal=80 pre=4[01]|hal=280 pre=4?4[01]) capture=[0-9A-F]{0,6}[0-58-9][0-9A-F] counts=(?:[1-9A-F][0-9A-F]?000)?1 tx=8884 status=([0-9A-F]+))$') {throw 'Invalid receive-wait snapshot.'}
+        $waitCount=[int]$Matches[1]; $waitN=[int]$Matches[2]; $waitEnd=[int]$Matches[3]
+        $waitLast=[long]$Matches[4]; $beforeLoss=[long]$Matches[5]; $waitCode=$Matches[6]
+        $waitTrace="GAPTRACE $($Matches[7])"; $waitFirst=[long]$Matches[8]
+        if ($waitN -gt $waitEnd -or $waitEnd -gt $valid+[int][bool]$r.Incomplete -or
+            $waitFirst -le $arm -or $waitLast -lt $waitFirst -or $waitLast -ge $r.Back -or
+            (($waitCount -eq 1) -ne ($waitFirst -eq $waitLast)) -or
+            ($beforeLoss -and ($beforeLoss -lt $waitFirst -or $beforeLoss -gt $waitLast)) -or
+            ([Convert]::ToUInt32($Matches[9],16) -band 0x1ffff) -ne 0x1001c) {throw 'Inconsistent receive-wait evidence.'}
+        if (!$firstBusAt -or $waitFirst -lt $firstBusAt) {
+            $firstBusAt=$waitFirst
+            $firstTrace=$waitTrace
+        }
+    }
+    $lastDone=0L; $prev=0
+    if ($r.ARB -ceq 'ARB n=0 part=0 lost=0 prior_tx=0 retry=0 done=0') {
+        if ($prior.Count -or !$missCount -and $r['TRACE r7jT TXFAIL'] -cne 'TRACE r7jT TXFAIL us=0 hal=0 pre=0 capture=0 counts=0 tx=0 status=0') {throw 'Unexpected loss evidence.'}
+    } else {
+        foreach ($line in @($prior)+@($r.ARB)) {
+            if ($line -cnotmatch '^(?:PRIOR|ARB) n=([1-9]\d{0,4}) part=([01]) lost=([1-9]\d{0,17}) prior_tx=(\d{1,5}) retry=(\d{1,9}) done=(\d{1,9})$') {throw 'Loss format.'}
+            $n=[int]$Matches[1]; $part=[int]$Matches[2]; $lost=[long]$Matches[3]
+            $retry=[long]$Matches[5]; $done=[long]$Matches[6]; $delay=$arm+$retry-$lost
+            $priorTx=[int]$Matches[4]
+            $unfinished=$r.Incomplete -and $n -eq $valid+1
+            if (($n -gt $valid -and !$unfinished) -or $lost -le $arm -or $lost -le $initial -or
+                ($unfinished -and (!$r.Incomplete[$part] -or $lost -le $arm+$r.Incomplete[$part])) -or
+                ($prev -and ($n -lt $prev -or $lost -le $lastDone -or
+                    ($openChain -and ($n -ne $prev -or $part -ne $lastPart)) -or
+                    (!$openChain -and !$lastAbandoned -and $n -eq $prev -and $part -le $lastPart))) -or
+                $priorTx -ne 2*($n-1)+$part -or $delay -lt 350 -or $delay -ge 40000 -or $retry -ge 900000000 -or
+                ($done -and $retry -ge $done) -or $arm+[Math]::Max($retry,$done) -gt [long]$r.Back) {throw 'Loss admission.'}
+            # A logical slot can include multiple abandoned first frames.
+            # Bind each chain to its own transmission window, never a later pair.
+            $window=0L
+            foreach ($h in $headers[$n]) {
+                if ($lost -gt $arm+$h.Sent -and $lost -lt $h.Irq) {
+                    if ($part -or $arm+$retry -ge $h.Irq -or ($done -and $done -ne $h.Negative)) {
+                        throw 'Invalid abandoned retry.'
+                    }
+                    $window=$h.Negative
+                    break
+                }
+            }
+            if ($openChain -and $window -ne $priorWindow) {throw 'Retry crossed a pause.'}
+            foreach ($k in $order) {
+                if ($window -and $n -eq $k+1) {continue}
+                if ($(if ($n -le $k) {$arm+[Math]::Max($retry,$done) -ge $gaps[$k].At} else {$lost -le $gaps[$k].Qualified})) {throw 'Loss during pause.'}
+            }
+            if (!$losses.ContainsKey($n)) { $losses[$n]=@() }
+            $losses[$n]+=@{Part=$part;Lost=$lost;Retry=$retry;Done=$done;Abandoned=[bool]$window}
+            if (!$prev) { $firstLost=$lost }
+            $totalLoss++; $lastPart=$part; $openChain=(!$done)
+            $lastAbandoned=[bool]$window; $priorWindow=$window
+            $prev=$n; $lastDone=$arm+[Math]::Max($retry,$done)
+        }
+        if ($openChain -and !$unfinished) {throw "Unconfirmed final retry."}
+        # The arbitration capture may retain only the most recent qualified error.
+        $source=if ($errors -and $initial) { if ($r.Early.Count) { $r.Early[-1] } else { $r['TRACE r7jT ERROR'] } }
+        foreach ($entry in $r.GapRows) {
+            if ($entry.Trace -and $entry.Row -cmatch ' qualified=(\d+) ' -and [long]$Matches[1] -lt $firstLost) { $source=$entry.Trace }
+        }
+        if ($beforeLoss) {
+            if ($beforeLoss -ge $firstLost) { throw 'Receive evidence after arbitration.' }
+            if (!$source -or ($source -cmatch ' us=(\d+) ' -and [long]$Matches[1] -lt $beforeLoss)) {
+                $source=" capture=$waitCode "
+            }
+        }
+        $capture='[0-9A-F]{0,2}[2-9][0-9A-F][0-9A-F]01F'
+        if ($source -cmatch ' capture=[0-9A-F]{0,6}([0-9A-F]{2}) ') { $capture="[0-9A-F]{0,2}[2-9][0-9A-F][0-9A-F]0(?:1F|$($Matches[1]))" }
+        if (!$firstMiss -or $firstLost -lt $firstMiss) {
+        if ($r['TRACE r7jT TXFAIL'] -cnotmatch "^TRACE r7jT TXFAIL us=$firstLost (?:hal=500 pre=82[01]|hal=700 pre=(?:82|[4C][02])[01]) capture=(?:$capture) counts=0 tx=8886 status=([0-9A-F]{1,8})$") {throw 'Loss trace.'}
+        if (([Convert]::ToUInt32($Matches[1],16) -band 0x10f62) -ne 0x10000) {throw 'Loss status.'}
+    }
+    }
+    if ($firstMiss -and (!$firstLost -or $firstMiss -lt $firstLost) -and
+        $r['TRACE r7jT TXFAIL'] -cne $missTrace) {throw 'First ACK trace.'}
+    if (!$initial) {
+        $expected=if ($firstBusAt -and (!$firstLost -or $firstBusAt -lt $firstLost)) { $firstTrace.Replace('GAPTRACE','TRACE r7jT ERROR') }
+            elseif ($firstLost) { $r['TRACE r7jT TXFAIL'].Replace('TXFAIL','ERROR') }
+            else { 'TRACE r7jT ERROR us=0 hal=0 pre=0 capture=0 counts=0 tx=0 status=0' }
+        if ($r['TRACE r7jT ERROR'] -cne $expected) { throw 'First error mismatch.' }
+    }
+    return @{WaitCount=$waitCount; WaitN=$waitN; WaitEnd=$waitEnd; WaitFirst=$waitFirst; WaitLast=$waitLast; LastIrq=$lastIrq; Losses=$losses; Markers=$markers; TotalLoss=$totalLoss; Misses=$missCount; Gap=$gap; Gaps=$gaps; Order=$order}
+}
