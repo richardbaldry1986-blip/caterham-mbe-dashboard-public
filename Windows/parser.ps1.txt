@@ -1,0 +1,302 @@
+# r29 one-port commissioning console. The parser only proposes commands.
+[CmdletBinding()]
+param([switch]$Live)
+
+. (Join-Path $PSScriptRoot 'rate.ps1')
+function New-R7hSession {
+    return @{ Plan=(New-RateState); Phase='Boot'; Row=''; Us=0L; Seen=-100000L; Since=0L; AckTime=0L
+        Renewed=0; WaitUs=0L; Mode='OFF'; Limit=120; Rpm=0; Mv=0; Next=10; Rate=0; Cost=0; Move=0; FirstUs=0L; Measured=0.0
+        ArmUs=0L; Recent=[Collections.Generic.Queue[long]]::new()
+        Current=0.0; Peak=0.0; Slow=0; Drops=0; Recoveries=0; ChangedUs=0L; Direction=0
+        Elapsed=0L; Response=0L; Pair=0; Trend=[Collections.Generic.List[double]]::new(); Bucket=-1
+        CountRead=0; Pending=$null; PairFault=''; Temp=''; Power=''; Rx=0L; Events=0L; Log=$false; Quiet=$false; AckAsked=$false }
+}
+
+function Set-R7hPhase($S, [string]$Phase, [long]$Ms) {
+    if ($S.Phase -ne $Phase) { $S.Phase=$Phase; $S.Since=$Ms }
+}
+
+function Read-R7hRow($S, [string]$Row, [long]$Ms) {
+    if ($Row -cmatch '^BEGIN r29 route=[0-7] limit=(0|120|1200|18000) attempted=[01]$') {
+        $S.Seen=$Ms
+        Set-R7hPhase $S Report $Ms
+        return
+    }
+    if ($Row -match 'ESP-ROM:|Guru Meditation|Brownout|^r29 DISPLAY |^r(?!29 )[0-9]') {
+        if ($S.Phase -ne 'Boot') { Set-R7hPhase $S Hold $Ms }
+        return
+    }
+    if ($S.Phase -eq 'Report') {
+        $S.Seen=$Ms
+        if ($Row -cmatch '^END r29 rows=\d{1,5}$') { Set-R7hPhase $S Done $Ms }
+        return
+    }
+    if ($S.Phase -in 'Done','Hold','Stopping') { return }
+    if ($Row -cmatch '^r29 POWER reset=\d+ priorBoost=[01]$') {
+        if (($S.Power -and $Row -cne $S.Power) -or $S.Phase -notin 'Boot','Passive','Compare','PendingAck') {
+            Set-R7hPhase $S Hold $Ms
+        }
+        $S.Power=$Row
+        return
+    }
+    if ($Row -cmatch '^r29 WATCH us=(\d{1,18}) state=([0-6]) events=(\d{1,10}) rx=(\d{1,10}) cbb=(\d{1,10}) fast=\d+ changed=\d+ near10=\d+ err_us=\d+ cbb_us=\d+ link_us=\d+ progress_us=\d+$') {
+        $us=[long]$Matches[1]; $events=[long]$Matches[3]; $rx=[long]$Matches[4]
+        if ($us -le $S.Us -or $events -lt $S.Events -or $rx -lt $S.Rx -or [long]$Matches[5] -gt $rx -or
+            $S.Phase -notin 'Boot','Passive','Compare','PendingAck') {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $S.Events=$events; $S.Rx=$rx; $S.Us=$us; $S.Seen=$Ms
+        if ($S.Phase -eq 'Boot' -and !$rx -and !$events -and $Matches[2] -eq '0') {
+            $S.Quiet=$true
+            Set-R7hPhase $S Passive $Ms
+        }
+        # WATCH describes frame progress, not the manual comparison prompt.
+        return
+    }
+    if ($Row -cmatch '^r29 PASSIVE state=([0-6]) ready=([01])$' -and
+        $S.Phase -in 'Boot','Passive','Compare','PendingAck') {
+        if (!$S.Quiet) { return }
+        if ($S.Phase -eq 'PendingAck') {
+            # Require proof of continued passive WATCH after the parser's two-second
+            # expiry plus a new READY edge. Never resend a line automatically.
+            if ($S.Seen -lt $S.AckTime+2200 -or $Matches[2] -ne '1') { return }
+            $S.AckAsked=$false
+        }
+        $S.Seen=$Ms
+        if ($Matches[1] -eq '2' -and $Matches[2] -eq '1') {
+            Set-R7hPhase $S Compare $Ms
+        } else { Set-R7hPhase $S Passive $Ms }
+        return
+    }
+    if ($Row -cmatch '^r29 STAGE ACK us=(\d{1,18}) mode=400040$' -and
+        $S.Phase -eq 'PendingAck' -and [long]$Matches[1] -gt $S.Us) {
+        $S.Us=[long]$Matches[1]; $S.Seen=$Ms
+        Set-R7hPhase $S Restricted $Ms
+        return
+    }
+    if ($Row -cmatch '^r29 STAGE WAIT us=(\d{1,18})$' -and $S.Phase -in 'ReadReady','PendingRead' -and !$S.JoinWait -and
+        $S.Mode -ceq 'EXT' -and $S.Renewed -lt 39 -and [long]$Matches[1] -gt $S.Us) {
+        $S.Us=[long]$Matches[1]; $S.Seen=$Ms; $S.Renewed++; $S.WaitUs=$S.Us
+        if ($S.Phase -ceq 'PendingRead') { $S.JoinWait=$true; return }
+        Set-R7hPhase $S Restricted $Ms
+        return
+    }
+    if ($Row -cmatch '^r29 LINK us=(\d{1,18}) state=([0-6]) rx=(\d+) cbb=(\d+) fast=(\d+) events=(\d+)$' -and
+        $S.Phase -in 'Restricted','ReadReady','PendingRead' -and [long]$Matches[1] -ge $S.Us) {
+        if ($S.Phase -eq 'ReadReady' -and $Matches[2] -ne '2') { Set-R7hPhase $S Hold $Ms }
+        $S.Us=[long]$Matches[1]; $S.Seen=$Ms
+        return
+    }
+    if ($Row -cmatch '^r29 STAGE (READY|NORMAL|ARMED) us=(\d{1,18})(?: mode=(OFF|IDLE|EXT))?$' -and [long]$Matches[2] -ge $S.Us) {
+        if (($Matches[1] -eq 'ARMED' -and $Matches[3] -cne $S.Mode) -or ($Matches[1] -ne 'ARMED' -and $Matches[3])) {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        if ($S.Mode -ceq 'EXT' -and $S.Phase -ceq 'Normal' -and $Matches[1] -ceq 'ARMED' -and
+            ([long]$Matches[2] -le $S.Us -or [long]$Matches[2]-$S.Us -ge 3000000)) {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $S.Us=[long]$Matches[2]; $S.Seen=$Ms
+        switch ("$($S.Phase)/$($Matches[1])") {
+            'Restricted/READY' {
+                if ($S.Renewed -and $S.Us-$S.WaitUs -lt 500000) { Set-R7hPhase $S Hold $Ms; return }
+                Set-R7hPhase $S ReadReady $Ms; return }
+            'PendingRead/READY' {
+                if (!$S.JoinWait -or $S.Us-$S.WaitUs -lt 500000) { Set-R7hPhase $S Hold $Ms; return }
+                $S.JoinWait=$false
+                return
+            }
+            'PendingRead/NORMAL' {
+                if ($S.JoinWait) { Set-R7hPhase $S Hold $Ms; return }
+                Set-R7hPhase $S Normal $Ms; return }
+            'Normal/ARMED' { $S.ArmUs=$S.Us; Set-R7hPhase $S Reading $Ms; return }
+        }
+    }
+    # EXT sends two lines per reply. Commit display, rate and history together
+    # only after checking the raw bytes against the decoded line.
+    if ($S.Phase -eq 'Reading' -and $Row -cmatch '^WAIT ') {
+        if ($S.Mode -cne 'EXT' -or !$S.MissAt -or $S.Pending -or
+            $Row -cnotmatch '^WAIT n=([1-9]\d{0,4}) at=([1-9]\d{0,8})$' -or
+            [int]$Matches[1] -ne $S.Pair -or [long]$Matches[2]-$S.MissAt -lt 1500000 -or
+            [long]$Matches[2]-$S.Pulse -lt 1000000 -or [long]$Matches[2] -ge 899470000) {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $S.Pulse=[long]$Matches[2]
+        return
+    }
+    if ($S.Phase -eq 'Reading' -and $Row -cmatch '^(?:MISS|REST) ') {
+        if ($S.Mode -cne 'EXT' -or !$S.Pair -or $S.Pending -or
+            $Row -cnotmatch '^(?:MISS|REST) n=([1-9]\d{0,4}) at=([1-9]\d{0,8})$' -or
+            [int]$Matches[1] -ne $S.Pair -or [long]$Matches[2] -le $S.Elapsed -or
+            ($Row -clike 'MISS *' -and [long]$Matches[2] -le $S.Plan.Due) -or [long]$Matches[2] -ge 898470000 -or
+            ($S.MissAt -and [long]$Matches[2]-$S.MissAt -lt $S.RestDelay)) {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $S.MissAt=[long]$Matches[2]
+        $S.RestDelay=if ($Row -clike 'MISS *') {1000000L} else {5000L}
+        $S.Pulse=0L
+        $S.Seen=$Ms
+        $S.Recent.Clear()
+        $S.Current=0
+        return
+    }
+    if ($S.Phase -eq 'Reading' -and $S.Mode -ceq 'EXT' -and ($S.Pending -or $Row -cmatch '^\d+,')) {
+        $item=$S.Pending
+        if (!$item -or $Row -cnotmatch '^(\d{1,5}),(\d{1,9}),(\d{1,9}),(\d{1,9}),(\d{1,9}),(\d{1,9}),(0781[0-9A-F]{12})$' -or
+            [int]$Matches[1] -ne $item.Number -or [long]$Matches[6] -ne $item.Elapsed -or
+            $item.Elapsed-[long]$Matches[2] -ne $item.Cost -or
+            [long]$Matches[2] -lt 500000 -or [long]$Matches[2] -le $S.Elapsed -or
+            [long]$Matches[3] -lt [long]$Matches[2] -or [long]$Matches[4]-[long]$Matches[3] -lt 450 -or
+            [long]$Matches[5]-[long]$Matches[2] -ge 40000 -or [long]$Matches[5] -lt [long]$Matches[4] -or [long]$Matches[5] -ge $item.Elapsed) {
+            $S.PairFault='Missing or invalid USB timing record'
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $bytes=[Convert]::FromHexString($Matches[7])
+        $raw=[int]$bytes[2]+256*$bytes[3]
+        $rpm=[int]$bytes[6]+256*$bytes[7]
+        $mv=[int][Math]::Floor((([int]$bytes[4]+256*$bytes[5])*5000+32767)/65535)
+        if ($raw -ne $item.Raw -or $rpm -ne $item.Rpm -or $mv -ne $item.Mv) {
+            $S.PairFault='USB sample and raw reply disagree'
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $n=$item.Number; $stamp=$item.Stamp
+        $rate=$item.Rate; $next=$item.Next; $cost=$item.Cost; $move=$item.Move
+        if (($S.MissAt -and (!(($item.Why -band 8)) -or $item.Elapsed-$cost-$S.MissAt -lt $S.RestDelay -or $item.Elapsed-$cost -le $S.Pulse)) -or
+            ([bool]$S.MissAt -ne [bool]($item.Why -band 8)) -or
+            ($cost -lt 500000 -and !$S.MissAt -and !$S.Late -and $S.Pair -and $stamp-$S.Us -ge 750000) -or
+            !(Test-ReadRate $S.Plan $item.Elapsed $cost $rate $next $move $item.Why $item.Lag $S.MissAt)) {
+            $S.PairFault='Invalid device rate or timing'
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        $S.MissAt=0L
+        $S.Why=$item.Why
+        $S.Late=[bool]($item.Why -band 128)
+        if ($S.Late) {
+            $S.Drained++
+            $S.SpanUs=0L
+            $S.Recent.Clear()
+            $S.Current=0
+        } else { Add-ReadSpan $S $stamp $n ([bool]($item.Why -band 8)) }
+        $S.Pair=$n; $S.Pending=$null
+        $S.Response=$item.Elapsed-[long]$Matches[5]
+        $S.Rate=$rate; $S.Next=$next; $S.Cost=$cost; $S.Move=$move
+        $S.Elapsed=$stamp-$S.ArmUs
+        if ($cost -ge 25000) { $S.Slow++ }
+        if ($next -ne $rate) {
+            $S.ChangedUs=$stamp
+            $S.Direction=[Math]::Sign($next-$rate)
+            if ($next -lt $rate) { $S.Drops++ }
+            elseif ($S.Drops) { $S.Recoveries++ }
+        }
+        if (!$S.Late) { $S.Recent.Enqueue($stamp) }
+        while ($S.Recent.Count -and $stamp-$S.Recent.Peek() -gt 2000000) { [void]$S.Recent.Dequeue() }
+        if ($stamp-$S.FirstUs -ge 2000000 -and $S.Recent.Count -gt 1) {
+            $span=$stamp-$S.Recent.Peek()
+            $S.Current=[Math]::Floor((($S.Recent.Count-1)*10000000.0+$span/2)/$span)/10
+            $S.Peak=[Math]::Max([double]$S.Peak,[double]$S.Current)
+        }
+        $bucket=[int][Math]::Floor($S.Elapsed/1000000)
+        if (!$S.Late -and $bucket -gt $S.Bucket) {
+            $S.Bucket=$bucket
+            $S.Trend.Add($raw*160.0/65535-30)
+        }
+        if ($n -eq 1) { $S.FirstUs=$stamp }
+        else { $S.Measured=1000000.0*($n-1)/($stamp-$S.FirstUs) }
+    } elseif ($Row -cmatch '^r29 SAMPLE n=(\d{1,5}) us=(\d{1,18}) coolant=(\d{1,5}) rpm=(\d{1,5}) mv=(\d{1,5})(?: hz=(\d{1,2}) next=(\d{1,2}) cost=(\d{1,7}) move=([0-5]) why=(\d{1,3}) lag=(\d{1,9}))?$' -and $S.Phase -eq 'Reading') {
+        $n=[int]$Matches[1]
+        $stamp=[long]$Matches[2]
+        $raw=[int]$Matches[3]
+        $rpm=[int]$Matches[4]; $mv=[int]$Matches[5]
+        $rpmOk=if ($S.Mode -cin 'IDLE','EXT') { $rpm -ge 600 -and $rpm -le 1800 } else { $rpm -eq 0 }
+        if ($S.Mode -ceq 'EXT' -and $S.Pair -and $rpm -gt 0 -and $S.Rpm -ge 600 -and $S.Rpm -le 1800) { $rpmOk=$true }
+        if (!$rpmOk -or $mv -gt 5000 -or $n -ne $S.CountRead+1 -or $n -gt $S.Limit -or $raw -gt 65535 -or $stamp -le $S.Us) {
+            Set-R7hPhase $S Hold $Ms
+            return
+        }
+        if ($S.Mode -ceq 'EXT') {
+            $rate=[int]$Matches[6]; $next=[int]$Matches[7]; $cost=[int]$Matches[8]; $move=[int]$Matches[9]
+            if ($S.Pair -ne $S.CountRead -or !$Matches[10] -or !$Matches[11]) {
+                Set-R7hPhase $S Hold $Ms
+                return
+            }
+            $S.Pending=@{Number=$n; Stamp=$stamp; Elapsed=$stamp-$S.ArmUs; Raw=$raw; Rpm=$rpm; Mv=$mv
+                Rate=$rate; Next=$next; Cost=$cost; Move=$move; Why=[int]$Matches[10]; Lag=[int]$Matches[11]}
+            return
+        } elseif ($Matches[6]) { Set-R7hPhase $S Hold $Ms; return }
+    } else {
+        if ($Row -cmatch '^(r29 |BEGIN |END )') { Set-R7hPhase $S Hold $Ms }
+        return
+    }
+    $S.Us=$stamp
+    $S.Seen=$Ms
+    $S.CountRead=$n
+    $S.Rpm=$rpm; $S.Mv=$mv
+    $S.Temp=('{0:F1}' -f ($raw*160.0/65535-30))
+
+}
+
+function Read-R7hChunk($S, [string]$Text, [long]$Ms) {
+    if ($S.Phase -eq 'Report') { $S.Seen=$Ms }
+    $S.Row += $Text
+    while (($i=$S.Row.IndexOf([char]10)) -ge 0) {
+        $row=$S.Row.Substring(0,$i).TrimEnd([char]13)
+        $S.Row=$S.Row.Substring($i+1)
+        Read-R7hRow $S $row $Ms
+        if ($row -cmatch '^(r29 (STAGE |LINK |.+ attempts=)|BEGIN r29 |RESTRICT |TRANSFER |END r29 )') { $row }
+    }
+    if ($S.Row.Length -gt 4096) { $S.Row=''; Set-R7hPhase $S Hold $Ms }
+}
+
+function Get-R7hChoice($S, [long]$Ms) {
+    if (!$S.Log -and $S.Phase -eq 'Report' -and $Ms-$S.Seen -gt 1800) { return 'L' }
+    if ($S.Row -or $Ms-$S.Since -lt 25) { return '' }
+    switch ($S.Phase) {
+        'Compare' { if ($Ms-$S.Seen -lt 1250 -and !$S.AckAsked) { return 'A' } }
+        'ReadReady' { if ($Ms-$S.Seen -lt 1250 -and $Ms-$S.AckTime -lt 19500) { return 'B' } }
+        'Done' { if (!$S.Log) { return 'L' } }
+    }
+    return ''
+}
+
+function Get-R7hLine($S,[string]$Key,[long]$Ms) {
+    # Caller supplies a qualified action. No queue or retry after a write.
+    if ($Key -ceq 'X' -and $S.AckAsked -and $S.Phase -notin 'Report','Done','Stopping') {
+        Set-R7hPhase $S Stopping $Ms
+        return "STOP`n"
+    }
+    if (!$Key -or $Key -cne (Get-R7hChoice $S $Ms)) { return '' }
+    switch ($Key) {
+        'A' { $S.AckTime=$Ms; $S.AckAsked=$true; Set-R7hPhase $S PendingAck $Ms; return "ACK ONLY`n" }
+        'B' {
+            if ($S.Renewed -and $S.Mode -ceq 'EXT' -and $S.Limit -eq 18000) { $line='READ B EXT '+($S.Renewed+1)+[char]10 }
+            elseif ($S.Mode -ceq 'OFF' -and $S.Limit -eq 120) { $line="READ B 120`n" }
+            elseif (($S.Mode -ceq 'IDLE' -and $S.Limit -eq 1200) -or ($S.Mode -ceq 'EXT' -and $S.Limit -eq 18000)) { $line="READ B $($S.Mode)`n" }
+            else { return '' }
+            Set-R7hPhase $S PendingRead $Ms
+            return $line
+        }
+        'L' { $S.Log=$true; $S.Row=''; return "LOG`n" }
+    }
+    return ''
+}
+
+function Get-C5UsbPort {
+    $active = [IO.Ports.SerialPort]::GetPortNames()
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Enum\USB'
+    foreach ($device in Get-ChildItem -LiteralPath $key) {
+        if ($device.PSChildName -ne 'VID_303A&PID_1001&MI_00') { continue }
+        foreach ($unit in Get-ChildItem -LiteralPath $device.PSPath) {
+            $properties = Get-ItemProperty -LiteralPath ($unit.PSPath + '\Device Parameters') -Name PortName -ErrorAction SilentlyContinue
+            if ($properties.PortName -match '^COM[0-9]+$' -and $active -contains $properties.PortName) {
+                $properties.PortName
+            }
+        }
+    }
+}
