@@ -1,0 +1,104 @@
+"""Offline R29 bridge test using actual page, receiver, ring and CSV sender."""
+from pathlib import Path
+import os,subprocess
+here=Path(__file__).resolve().parent
+w=here.parent/'workshop'
+root=here.parents[1]
+build=root/'build/r9'
+out=build/'display'
+aux=next(p/'Caterham_C5_Accessories_a1' for p in (root/'firmware',root)
+         if (p/'Caterham_C5_Accessories_a1/motion.hpp').exists())
+def section(p,start,end):
+    s=p.read_text()
+    return s[s.index(start):s.index(end,s.index(start))]
+src="#ifdef NDEBUG\n#undef NDEBUG\n#endif\n"+section(w/'indoor_check.cpp','#include <cassert>','struct Block')+r"""
+#include <cstddef>
+#include <algorithm>
+#include <string>
+static uint32_t now;
+static uint32_t millis(){return now;}
+static int64_t esp_timer_get_time(){return 1000LL*now;}
+static auto miniSnapshot(){return s;}
+static bool wanted=true,relink=false;
+static Stage stage=Stage::Subscribed;
+using nvs_handle_t=int;
+enum {ESP_OK,NVS_READWRITE,NVS_READONLY};
+int nvs_open(const char*,int,int*){return ESP_OK;}
+void nvs_close(int){}
+int nvs_commit(int){return ESP_OK;}
+std::string blob,output;
+int nvs_set_blob(int,const char*,const void* p,size_t n){blob.assign((const char*)p,n);return ESP_OK;}
+int nvs_get_blob(int,const char*,void* p,size_t* n){
+    if(*n<blob.size())return 1;
+    *n=blob.size();memcpy(p,blob.data(),*n);return ESP_OK;
+}
+""" + (w/'trip.hpp').read_text().replace('#include <nvs.h>','').replace('#pragma once','')+r"""
+namespace release {constexpr unsigned revision=29;int* destination(){return nullptr;}}
+struct App {unsigned address=65536;} app;
+auto esp_ota_get_running_partition(){return &app;}
+struct {unsigned getFreeHeap(){return 80000;}} ESP;
+unsigned resetCause=3;
+bool line(const char* data){output+=data;return true;}
+enum class State {Done,Error};
+""" + section(w/'transfer.hpp','static State logs()', 'static State stage()') + section(here/'connected.hpp','static void attachSpeed','static void offerSave') + r"""
+bool canSave=false,saveRequested=false;
+bool heldCorner(unsigned,uint32_t&){return false;}
+void label(int,int,int,int,int,const char*){}
+int mint,card;
+struct {bool getTouch(int32_t*,int32_t*){return false;}}screen;
+""" +section(here/'connected.hpp','static void accessoryTick','void setup()') +r"""
+int main(){
+    static_assert(sizeof(trip::Sample)==24);
+    s.link(true);
+    now=1100;
+    packet(now,1000,true,false,44704);
+    dash::Page p{};
+    p.select(dash::Owner::Driving,1000000);
+    p.accept({p.epoch,1,80000,940,376});p.status.rpm=920;
+    attachSpeed(p);
+    auto v=p.screen(100000).view(100);
+    assert(v.speed==100 && v.coolant==94);
+    now+=500;attachSpeed(p);
+    assert(p.screen(600000).view(600).speed==drive::missing);
+    assert(p.screen(600000).view(600).coolant==94);
+    now+=300;packet(now,1800,true,false,44704);attachSpeed(p);
+    assert(p.screen(900000).view(900).speed==100);
+    assert(p.screen(900000).view(900).coolant==drive::missing);
+    trip::reset();accessoryTick(p);assert(!trip::history.count);
+    p.select(dash::Owner::Prompt,0);accessoryTick(p);assert(!trip::history.count);
+    p.select(dash::Owner::Driving,1000000);
+    for(unsigned i=1;i<=125;++i){
+        now=1000+i*1000;
+        packet(now,1000*i+1000,i<125,false,44704);
+        p.accept({p.epoch,i,i*1000000-5000,940,376});p.status.rpm=920;
+        attachSpeed(p);accessoryTick(p);accessoryTick(p);
+        assert(trip::history.count==i);
+    }
+    assert(blob.empty());
+    bool saved=trip::save();
+    auto result=logs();
+    assert(saved && result==State::Done);
+    assert(output.find("6,5995000,940,376,920")!=std::string::npos);
+    assert(output.find("1,995000,940,376,920")==std::string::npos);
+    assert(output.find("125,124995000,940,376,920")!=std::string::npos);
+    assert(trip::history.rows[4].mph10==-1);
+    printf("%s",output.c_str());
+    output.clear();trip::reset();
+    trip::observe(now,s,view(stage,now,s,rate));
+    saved=trip::save();
+    result=logs();
+    assert(saved && blob.size()==32 && result==State::Done);
+    assert(output.find("reply_us")==std::string::npos);
+    blob.pop_back();trip::History copy{};
+    assert(!trip::load(copy));
+}
+"""
+cpp=build/'connected_check.cpp'
+cpp.write_text(src)
+exe=cpp.with_suffix('.exe')
+subprocess.run([os.getenv('ZIG',str(build/'display-tools/ziglang/zig.exe')),'c++','-std=c++17','-O0','-UNDEBUG',
+                '-I'+str(aux),'-I'+str(w),'-I'+str(out),cpp,'-o',exe],check=True)
+data=subprocess.check_output([exe],text=True)
+subprocess.run(['node','-e',"""const r=require('./transfer.cjs').parseLog(require('fs').readFileSync(0,'ascii'));
+if(r.count!==120||r.csv.split('\\n')[1].split(',')[8]!=='6')process.exit(1)"""],cwd=w,input=data.encode("ascii"),check=True)
+print('PASS independent freshness, prompt precedence, combined ring rollover, R27 record, truncation and Windows CSV parser')

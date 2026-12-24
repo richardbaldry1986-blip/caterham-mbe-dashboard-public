@@ -1,0 +1,176 @@
+"""Compose one offline C5 translation unit. Never writes to the input sketch."""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import subprocess
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+SRC = ROOT/'R8r/firmware/Caterham_C5_r8r'
+OUT = ROOT/'build/r9/display'
+
+
+def once(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError(f'Review changed reader hook {old!r}')
+    return source.replace(old, new)
+
+
+def section(source, start, end, replacement):
+    a = source.index(start)
+    b = source.index(end, a)
+    return once(source, source[a:b], replacement)
+
+
+def read(name):
+    return (SRC/name).read_text(encoding='utf8')
+
+
+def compose(live=False):
+    # Keep boot, artwork, early faults and the USB/rail settle path synchronous.
+    # The task takes sole ownership when the passive listener is ready.
+    main = read('Caterham_C5_r8r.ino')
+    reader = read('reader.hpp')
+    stages = read('stages.hpp')
+    wait = read('wait.hpp')
+    wait = section(wait, '    skipCoolant=false;', '  }\n  portENTER_CRITICAL',
+                   '    displaySource.prompt("CHECKING CAN / PAUSED",amber);\n')
+    stages = once(stages, '#include "wait.hpp"', wait)
+    # EXT publishes only after the SAMPLE and immutable history row succeed.
+    # Short modes have no paired live stream. Only show their final summary.
+    stages = section(stages, '      gauges(true,run.rpm', '      const int written=Serial.printf("r8r SAMPLE', '')
+    stages = section(stages, '  // Paint the newest sample', '  // No pending request', '')
+    stages = stages.replace('header(', 'displaySource.title(').replace('footer(', 'displaySource.prompt(')
+    stages = once(stages, '"r8r ACK ONLY"', '"R20 ACK ONLY"')
+    stages = once(stages, '  step(Tick,at);',
+                  '  if(run.phase==Quiet || run.phase==Gap) displayRequest=displaySource.token;\n  step(Tick,at);')
+    stages = once(stages, '      meter.add(e.rx,hz,pace.hz);', '''      meter.add(e.rx,hz,pace.hz);
+      displaySource.logged(displayRequest,run,e,streamed,confirmedParts,armedAt,meter,pace.hz,
+                           drivingSelected && displayTask.drivingAvailable());''')
+    reader = once(reader, '  bool off=closeNode();',
+                  ('  if(displayRunning) ' if live else '  ')+'displaySource.stop(why);\n  bool off=closeNode();')
+    reader = section(reader, '  gauges(snapshotOK', '  char msg[28];', '')
+    finish='  displaySource.finish(snapshotOK,result,msg,run,cadence,routeProblem,startup.events);'
+    if live:
+        # Boot failures must still paint even before the LCD worker exists.
+        finish='  if(displayRunning) '+finish.strip()+'''
+  else {
+    gauges(false);
+    header(result,amber);
+    showSummary(cadence,run.peakDelay,routeProblem,startup.events);
+    footer(msg,amber);
+  }'''
+    reader = once(reader, '  footer(msg,snapshotOK?mint:0xfaaa);',finish)
+    handover='''
+  static constexpr char passiveTitle[]="r8r LISTEN ONLY";
+  header(passiveTitle,mint);
+  footer("USB / MANUAL ARM ONLY",muted);
+  displayRunning=r9_start_display(passiveTitle);
+  if(!displayRunning) {
+    // Without the LCD worker no active fault or OFF cue could be shown.
+    locked=true;
+    result="LCD TASK FAULT";
+    footer(result,amber);
+    return;
+  }
+''' if live else '''
+  displaySource.title("R9 LISTEN ONLY",mint);
+  displaySource.line("USB / MANUAL ARM ONLY",muted);
+  if(!displayTask.begin(dash::Owner::Prompt,displaySource.card)) {
+    displaySource.stop("DISPLAY UNAVAILABLE");
+    displaySource.line("NO LIVE DISPLAY",amber);
+    displaySource.select(dash::Owner::Lockout);
+  }
+'''
+    reader = section(reader, '  header("r8r LISTEN ONLY"', '  readyAt=esp_timer_get_time()', handover)
+    reader = once(reader, '#include "stages.hpp"', stages)
+    before,after=main.split('#include "reader.hpp"')
+    # Keep the operational reader, link guards and protocol in the same order.
+    # These files are test inputs, never a replacement for the installed sketch.
+    if live:
+        from poll import apply
+        before,reader=apply(before,reader)
+        before=once(before,'#include "panel.hpp"',read('panel.hpp'))
+        after=once(after,'#include "watch.hpp"',read('watch.hpp'))
+        # Same width preserves the reader's exact USB write-length checks.
+        def version(text):
+            return text.replace('r8r ', 'r20 ').replace('READ B / r8r','READ B / r20')
+        # Only after the passive observation snapshot. No live USB traffic.
+        end='  reportLine("END r8r rows='
+        reader=once(reader,end,r"""
+  if(displayRunning && !reportShort) {
+    const auto lcdStats=displayTask.stats();
+    reportLine("LCD fb=%u bursts=%u px=%llu push_us=%llu max_push_us=%u max_drive_us=%u max_draw_us=%u stack=%u psram=%u heap=%u\n",
+      unsigned(displayTask.drivingAvailable()),lcdStats.bursts,(unsigned long long)lcdStats.pixels,
+      (unsigned long long)lcdStats.pushUs,lcdStats.peakBurstUs,lcdStats.drivingPeakUs,lcdStats.peakDrawUs,
+      displayTask.freeStack(),unsigned(ESP.getFreePsram()),unsigned(ESP.getFreeHeap()));
+  }
+"""+end)
+        return version(before),version(reader+after)
+    return before,reader+after
+
+
+def link(png,driving,replay=False,live=False,connected=False):
+    # Reuse this laptop's already compiled core and libraries read-only.
+    # Only build the new TU. Keep all .o, .d, .map and ELF output under R9.
+    cache=ROOT/'build/r8r'
+    commands=json.loads((cache/'compile_commands.json').read_text(encoding='utf8'))
+    args=next(c['arguments'] for c in commands if c['file'].endswith('.ino.cpp'))
+    if args[-2]!='-o' or not args[-3].endswith('.ino.cpp'):
+        raise ValueError('Unexpected Arduino compiler arguments')
+    compiler=Path(args[0])
+    sdk=Path(args[args.index('-iprefix')+1]).parent
+    out=OUT/('r29' if connected else 'r20' if live else 'r9-usb' if replay else 'driving' if driving else 'commissioning')
+    flags=[a for a in args[1:-3] if a!='-w' and a!='-I'+str(SRC)]
+    extra=[]
+    if connected:
+        import sys
+        sys.path.insert(0,str(HERE.parent/'workshop'))
+        from indoor import dependencies
+        includes,extra=dependencies()
+        flags.extend(['-DCONNECTED_DASH',*includes])
+    if live:
+        flags.append('-DR9_LIVE')
+    elif driving:
+        flags.append('-DR9_DRIVING_PREVIEW')
+    source=HERE/('usb.cpp' if replay else 'tough_compile.cpp')
+    subprocess.run([compiler,*flags,'-I'+str(SRC),'-I'+str(OUT),'-I'+str(HERE),
+                    source,'-o',out.with_suffix('.o')],check=True)
+    wrappers=[] if replay else [(ROOT/'R8a/firmware/C5R5Link/library.properties').read_text().split('ldflags=')[1].strip()]
+    subprocess.run([compiler,'-Wl,--Map='+str(out)+'.map',
+                    *['-L'+str(sdk/d) for d in ('lib','ld','qio_qspi')],
+                    '-Wl,--wrap=esp_panic_handler','-Wl,--wrap=esp_bt_mem_release',
+                    '-Wl,--wrap=esp_bt_controller_mem_release',*wrappers,
+                    '@'+str(sdk/'flags/ld_flags'),'@'+str(sdk/'flags/ld_scripts'),
+                    '-Wl,--start-group',out.with_suffix('.o'),*extra,*sorted((cache/'libraries').rglob('*.o')),
+                    cache/'core/core.a','@'+str(sdk/'flags/ld_libs'),'-Wl,--end-group','-Wl,-EL',
+                    '-o',out.with_suffix('.elf')],check=True)
+    data=out.with_suffix('.elf').read_bytes()
+    if data.count(png)!=1:
+        raise ValueError('Expected one exact startup PNG in the linked image')
+    print(out.name,'ELF',hashlib.sha256(data).hexdigest())
+    return compiler,out
+
+
+def artwork():
+    OUT.mkdir(parents=True,exist_ok=True)
+    png=(ROOT/'assets/startup/Caterham-Roadsport-SV-320x240.png').read_bytes()
+    if hashlib.sha256(png).hexdigest()!='756e138893b32b70fdf18b80294c4db36cdf347a47a354409b8d96c39b90e635':
+        raise ValueError('Unexpected startup artwork')
+    (OUT/'splash_bytes.hpp').write_text('static const unsigned char startupArt[]={'+
+        ','.join(map(str,png))+'};\n',encoding='ascii')
+    return png
+
+
+if __name__ == '__main__':
+    cli=argparse.ArgumentParser()
+    cli.add_argument('--link',choices=['commissioning','driving'])
+    opts=cli.parse_args()
+    png=artwork()
+    setup,loop=compose()
+    (OUT/'reader_setup.inc').write_text(setup,encoding='utf8')
+    (OUT/'reader_loop.inc').write_text(loop,encoding='utf8')
+    if opts.link:
+        link(png,opts.link=='driving')
+

@@ -1,0 +1,19 @@
+"""Attach R29 at lifecycle boundaries only. Never edit CAN transaction handling."""
+from integrate import once
+
+def combine(setup,loop):
+    def version(text):
+        return text.replace("r20 ","r29 ").replace("R20 ","R29 ").replace("READ B / r20","READ B / r29")
+    # The ISR still gets all 1200 internal slots. Do not reserve them on workshop boots.
+    loop=once(loop,"static Entry history[idleLimit]{};", "static Entry* history=nullptr;")
+    loop=once(loop,"  r7c_start_passive();","""  history=static_cast<Entry*>(heap_caps_calloc(idleLimit,sizeof(Entry),MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT));
+  if(!history){locked=true;result="READER MEMORY";footer(result,amber);return;}
+  r7c_start_passive();""")
+    loop=once(loop,"  readyAt=esp_timer_get_time()+1000000;", """  startReceiver();
+  readyAt=esp_timer_get_time()+1000000;""")
+    loop=once(loop,"  if(!reportPending) dump();","""  if(!reportPending) dump();
+  if(snapshotOK && !reportPending && !reportShort && !(pace.why&128))offerSave();""")
+    loop=once(loop,"void setup() { bootReader(); }","")
+    loop=once(loop,"void loop() {","static void vehicleLoop() {")
+    loop=once(loop,'static void bootReader() {','static bool restoreSupply(){return !changed || setRail(false); }\nstatic void bootReader() {')
+    return version(setup),version(loop)

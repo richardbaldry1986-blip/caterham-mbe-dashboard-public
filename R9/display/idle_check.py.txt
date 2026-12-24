@@ -1,0 +1,99 @@
+"""Run the actual idle Wi-Fi handler with fake touch, reader, display and restart."""
+from pathlib import Path
+import os,subprocess
+here=Path(__file__).resolve().parent
+build=here.parents[1]/'build/r9'
+source=(here/'connected.hpp').read_text()
+handler=source[source.index('static bool idleAllowed'):source.index('void loop()')]
+assert 'bootHold' not in source
+cpp=build/'idle_check.cpp'
+cpp.write_text(r"""
+#undef NDEBUG
+#include "idle_wifi.hpp"
+#include <atomic>
+#include <initializer_list>
+#include <cassert>
+#include <cstring>
+#include <cstdio>
+#define portENTER_CRITICAL(m)
+#define portEXIT_CRITICAL(m)
+namespace dash {enum class Owner{Prompt,Driving};}
+std::atomic<bool> idleButton{false};
+std::atomic<uint32_t> paintedButton{0};
+uint32_t now=0;
+uint32_t millis(){return now;}
+int x=240,y=166,mint=1,amber=2,calls=0,starts=0;
+bool displayRunning=true,active=false,ackRequested=false,participating=false,enabled=true;
+bool locked=false,wanted=true,fault=false,down=false,dirty=false,route=true;
+int failure=0;
+struct {bool watching=true,closed=false;unsigned frames=0,events=0;}startup;
+struct {
+    dash::Owner owner=dash::Owner::Prompt;
+    struct {const char* title="r29 LISTEN ONLY";}card;
+    unsigned token=1;
+    void select(dash::Owner){++token;}
+    void prompt(const char*,int){}
+    void title(const char*,int){}
+}displaySource;
+struct {bool available(){return dirty;}}Serial;
+struct {
+    void fillRect(int x,int y,int w,int h,int){assert(x>=0 && x+w<=320 && y>=140 && y+h<=197);}
+    void fillRoundRect(int x,int y,int w,int h,int,int){
+        assert(x==idleWifi::x && y==idleWifi::y && w==idleWifi::w && h==idleWifi::h);
+    }
+    bool getTouch(int* a,int* b){*a=x;*b=y;return down;}
+}screen;
+bool passiveRoute(){return route;}
+bool closeNode(){
+    assert(locked && !wanted && !active && !ackRequested);
+    ++calls;
+    if(failure==4)startup.frames++;
+    if(failure==5)fault=true;
+    if(failure==6)startup.events++;
+    return failure!=1;
+}
+bool txParked(){return failure!=2;}
+bool restoreSupply(){return failure!=3;}
+void enterWorkshop(){++starts;}
+""" +handler+r"""
+void tick(bool touch=false){now+=30;down=touch;idleSelection();}
+void arm(){
+    tick();assert(idleButton);
+    paintedButton=displaySource.token;
+    tick();tick(true);
+}
+int main(){
+    int labels=0;
+    idleWifi::draw(screen,[&](int a,int b,int size,int,int,const char* value){
+        assert(a>=0 && a+strlen(value)*6*size<=(a<165?165:314));
+        assert(b>=140 && b+size*8<=197);++labels;
+    },0,1,2);
+    assert(labels==3);
+    for(int n=0;n<512;++n)
+        assert(idleWifi::eligible(n&1,n&2,n&4,n&8,n&16,n&32,n&64,n&128,n&256)==(n==1));
+    tick(true);paintedButton=displaySource.token;tick(true);tick();
+    x=20;tick(true);x=240;tick(true);tick();
+    tick(true);++displaySource.token;paintedButton=displaySource.token;tick();
+    tick(true);dirty=true;tick();dirty=false;tick();
+    assert(!calls);
+    for(bool* blocked:{&fault,&ackRequested,&participating,&active,&locked,&startup.closed}){
+        arm();*blocked=true;tick();assert(!calls && !idleButton);*blocked=false;
+    }
+    arm();startup.frames=1;tick();assert(!idleButton);startup.frames=0;
+    arm();startup.events=1;tick();assert(!idleButton);startup.events=0;
+    arm();route=false;tick();assert(!idleButton);route=true;
+    arm();displaySource.owner=dash::Owner::Driving;tick();assert(!idleButton);
+    displaySource.owner=dash::Owner::Prompt;
+    assert(calls==0);
+    for(failure=1;failure<=6;failure++){
+        arm();tick();assert(locked && !starts && calls==failure);
+        locked=fault=false;wanted=true;startup={};
+    }
+    failure=0;arm();tick();tick();assert(starts==1 && calls==7);
+    puts("PASS bounds, 512 eligibility combinations, pre-held, drag, stale, USB, CAN race, retirement failures and single tap");
+}
+""")
+exe=cpp.with_suffix('.exe')
+subprocess.run([os.getenv('ZIG',str(build/'display-tools/ziglang/zig.exe')),'c++','-std=c++17','-O0',
+                '-I'+str(here),cpp,'-o',exe],check=True)
+subprocess.run([exe],check=True)
