@@ -1,0 +1,635 @@
+# Adaptive 5-20 Hz laptop control for r29. Pure state, no device or UI access.
+. (Join-Path $PSScriptRoot 'parser.ps1')
+. (Join-Path $PSScriptRoot 'history.ps1')
+. (Join-Path $PSScriptRoot 'diagnosis.ps1')
+
+function New-AckSession {
+    return @{
+        Wire=(New-R7hSession); Watch=-1L; QuietCount=0; Start=-1L; Traffic=-1L; Offer=$false
+        Timed=$false; WaitWatch=-1L; WaitLink=-1L; NormalUs=0L
+        ConnectError=0L; SettleAt=-1L; SettleUs=0L; LastWatchUs=0L
+        Hold=-1L; Attempt=-1L; Sent=-1L; AckReceipt=0L; Confirmed=-1L; Progress=$false; Stop=-1L
+        ArmAt=-1L; ReadAt=-1L; Result=''; End=''; LastTick=-1L; LastLink=-1L
+        ReturnRows=@{}; ConflictingReport=$false; PriorLosses=@()
+        LastPair=0; Offset=0L; FreshAt=-1L; BeforeDelay=0; Pauses=0; PauseMs=0L; Delay=0L
+        Transfer=''; TxFailure=''; Explanation=''; PassiveReturn=0L; PostEvents=-1L; RejectAt=0L; RecoverySeen=$false; ArbitrationSeen=$false
+        Observing=-1L; ReadyAt=-1L; ReleaseSpace=$false; DeferredB=$false; IdleObservationMs=120000L
+    }
+}
+
+function Exit-AckObservation($S,[string]$Reason) {
+    $S.Hold=-1L
+    if (!$S.End) { $S.End=$Reason }
+}
+
+function Read-AckBytes($S,[string]$Chunk,[long]$Ms) {
+    # Parse individual lines in receive order. Preserve the existing board
+    # protocol, including split lines and the distinction between send and ACK.
+    $w=$S.Wire
+    $w.Row+=$Chunk
+    while (($i=$w.Row.IndexOf([char]10)) -ge 0) {
+        $line=$w.Row.Substring(0,$i).TrimEnd([char]13)
+        $w.Row=$w.Row.Substring($i+1)
+        if ($line.Length -gt 4096) { Exit-AckObservation $S 'Invalid input'; continue }
+        $priorCount=$w.CountRead
+        $before=$w.Phase
+        # A row arriving at or after expiry cannot reopen the decision.
+        if ($w.Mode -ceq 'EXT' -and $before -in 'Restricted','ReadReady' -and
+            $S.Confirmed -ge 0 -and $S.ReadAt -lt 0 -and
+            $Ms -ge (Get-RestrictedDeadline $S)) {
+            Exit-AckObservation $S 'Observation complete'
+        }
+        # NORMAL has no heartbeat while the Tough qualifies the link.
+        # A late ARMED row must not revive an expired window.
+        if ($before -ceq 'Normal' -and $w.Mode -ceq 'EXT' -and $Ms-$S.LastLink -ge 3500) {
+            Exit-AckObservation $S 'Normal link timeout'
+        }
+        if ($before -ceq 'Reading' -and $w.Mode -ceq 'EXT' -and !$w.Pair -and
+            $S.LastLink -ge 0 -and $Ms-$S.LastLink -ge 5000) {
+            Exit-AckObservation $S 'No first USB reading'
+        }
+        if ($line -clike 'r29 ACK_RX*') {
+            if ($before -cne 'PendingAck' -or $S.Sent -lt 0 -or $S.AckReceipt -or
+                $line -cnotmatch '^r29 ACK_RX us=([1-9]\d{0,17})$') {
+                Exit-AckObservation $S 'Unexpected ACK receipt'
+            } else { $S.AckReceipt=[long]$Matches[1] }
+            continue
+        }
+        if ($before -ceq 'Reading' -and $w.Mode -ceq 'EXT' -and $line -cmatch '^PRIOR\b') {
+            if ($w.Pending -or $line -cnotmatch '^PRIOR n=(\d{1,5}) ' -or [int]$Matches[1] -gt $w.Pair) {
+                $S.ConflictingReport=$true
+            } else { $S.PriorLosses+=$line }
+            continue
+        }
+        Read-R7hRow $w $line $Ms
+        if ($before -ceq 'Normal' -and $w.Phase -ceq 'Reading') { $S.ArmAt=$Ms }
+        if ($before -ceq 'PendingRead' -and $w.Phase -ceq 'PendingRead' -and
+            $line -cmatch '^r29 (LINK |STAGE (WAIT|READY) )') {
+            $S.LastLink=$Ms
+        }
+        if ($before -ceq 'PendingRead' -and $w.Phase -ceq 'Normal') { $S.NormalUs=$w.Us }
+        if ($w.PairFault) { Exit-AckObservation $S $w.PairFault }
+        if ($w.Phase -eq 'Hold') {
+            $kind=if ($line -match 'ESP-ROM:|Guru Meditation|Brownout|^r29 DISPLAY ') {'Board restart'}
+                elseif ($line -cmatch '^(REST|MISS|WAIT) ') {'Invalid pause sequence'}
+                elseif ($line -cmatch '^r29 SAMPLE ') {'Invalid sample'}
+                elseif ($line -cmatch '^\d+,') {'Reply row mismatch'}
+                else {"Unexpected USB sequence during $before"}
+            Exit-AckObservation $S $kind
+        }
+        if ($line -cmatch '^r29 WATCH ' -and $w.Quiet -and $w.Seen -eq $Ms) {
+            $prior=$S.Watch
+            $S.Watch=$Ms
+            if (!$w.Rx -and !$w.Events -and $line -match ' state=0 ') { $S.QuietCount++ }
+            # WATCH counters are cumulative. Only the known zero-RX signature
+            # after a clean USB baseline can enter the connection settling state.
+            if ($S.Start -lt 0 -and $S.Observing -lt 0 -and $w.Events -eq 1 -and
+                $w.Mode -ceq 'EXT' -and $w.Phase -ceq 'Passive' -and !$S.End -and
+                $S.QuietCount -ge 2 -and $prior -ge 0 -and $Ms -ge $prior -and $Ms-$prior -lt 1000 -and
+                $w.Us-$S.LastWatchUs -lt 1000000 -and
+                $line -cmatch ' state=5 events=1 rx=0 cbb=0 fast=0 changed=0 near10=0 err_us=([1-9]\d{0,17}) cbb_us=0 link_us=0 progress_us=0$') {
+                $at=[long]$Matches[1]
+                if (!$S.ConnectError -and $at -gt $S.LastWatchUs -and $at -le $w.Us) {
+                    $S.ConnectError=$at; $S.SettleAt=$Ms; $S.SettleUs=$w.Us
+                }
+                if ($at -ne $S.ConnectError) { Exit-AckObservation $S 'Inconsistent connection event' }
+            } elseif ($w.Rx -gt 0 -or $w.Events -gt [int]($S.ConnectError -gt 0) -or
+                      ($S.ConnectError -and $S.Observing -lt 0)) {
+                if ($S.Traffic -lt 0 -and ($w.Mode -cne 'EXT' -or $w.Rx -gt 0)) { $S.Traffic=$Ms }
+                if ($S.Start -lt 0 -and $S.Observing -lt 0) { Exit-AckObservation $S 'Traffic before start' }
+            }
+            $S.LastWatchUs=$w.Us
+            if ($line -match ' state=6 ') { Exit-AckObservation $S 'Other client' }
+        }
+        if ($line -cmatch '^r29 PASSIVE state=6 ') { Exit-AckObservation $S 'Other client' }
+        if ($w.Phase -eq 'Compare' -and $line -ceq 'r29 PASSIVE state=2 ready=1') {
+            if ($S.Start -lt 0 -and $S.Observing -lt 0) { Exit-AckObservation $S 'Traffic before start' }
+            if ($S.Traffic -lt 0 -and ($w.Mode -cne 'EXT' -or $w.Rx -gt 0)) { $S.Traffic=$Ms }
+            $S.Offer=$true
+        }
+        if ($before -eq 'PendingAck' -and $w.Phase -eq 'Restricted' -and $S.Sent -ge 0) {
+            $S.Confirmed=$Ms
+            $S.LastLink=$Ms
+        }
+        if ($before -eq 'ReadReady' -and $w.Phase -eq 'Restricted' -and $w.Renewed) {
+            $S.Progress=$false; $S.ReadyAt=-1L; $S.LastLink=$Ms
+            $S.DeferredB=$false
+        }
+        if ($w.Phase -in 'Restricted','ReadReady' -and $line -cmatch '^r29 (LINK |STAGE READY )') {
+            $S.LastLink=$Ms
+            if ($w.Phase -eq 'ReadReady' -and !$S.Progress) { $S.Progress=$true; $S.ReadyAt=$Ms }
+        }
+        if ($w.Phase -in 'PendingRead','Normal','Reading' -and $line -cmatch '^r29 STAGE (NORMAL|ARMED) ') { $S.LastLink=$Ms }
+        if ($w.Phase -eq 'Reading' -and ($w.CountRead -gt $priorCount -or ($w.MissAt -and $line -cmatch '^(MISS|REST|WAIT) '))) { $S.LastLink=$Ms }
+        if ($w.Mode -ceq 'EXT' -and $w.Phase -eq 'Reading' -and $line -cmatch '^(GAP|GAPTRACE)\b') {
+            if (!$w.MissAt -or $w.Pending -or !(Add-PauseRecord $S.ReturnRows $line)) { $S.ConflictingReport=$true }
+            else { $S.LastLink=$Ms }
+        }
+        if ($w.Mode -ceq 'EXT' -and $w.Phase -in 'Report','Done') {
+            if ($before -eq 'Done' -and $line) { $S.ConflictingReport=$true }
+            if ($line -cmatch '^EARLY\b') {
+                if ($S.ReturnRows.RECOVERY -or $S.ReturnRows.Early.Count -ge 32) { $S.ConflictingReport=$true }
+                else { $S.ReturnRows.Early=[string[]]$S.ReturnRows.Early+@($line) }
+            }
+            if ($line -cmatch '^PRIOR\b') {
+                if ($S.ReturnRows.ARB) { $S.ConflictingReport=$true }
+                else { $S.PriorLosses+=$line }
+            }
+            if ($line -cmatch '^(GAPTRACE|GAP|PAUSES)\b') {
+                if (!(Add-PauseRecord $S.ReturnRows $line)) { $S.ConflictingReport=$true }
+            }
+            if ($line -cmatch '^(RXWAIT|TERMINAL|NORMAL|BEGIN|TRANSFER|DRIVER|PASSIVE_RETURN|REJECT|POST|ARB|RECOVERY|TRACE r7jT ERROR|TRACE r7jT TXFAIL|END|r29 .+ attempts=)') {
+                $key=if ($line.StartsWith('r29 ')) {'result'} else {$Matches[1]}
+                if ($S.ReturnRows.ContainsKey($key)) { $S.ConflictingReport=$true }
+                $S.ReturnRows[$key]=$line
+            }
+        }
+        if ($w.Phase -eq 'Report' -and $line -cmatch '^r29 (.+) attempts=([0-9]{1,5}) valid=([0-9]{1,5}) reason=(\d+) peak_us=\d+$') {
+            $S.Result="$($Matches[1])  valid $($Matches[3])/$($Matches[2])"
+            $S.Explanation=Get-StopExplanation $Matches[1] ([int]$Matches[4]) $S.Transfer $S.TxFailure $S.RecoverySeen $S.ReturnRows.ARB $S.ReturnRows.TERMINAL
+        }
+        if ($w.Phase -eq 'Report') {
+            if ($line.StartsWith('TRANSFER ')) { $S.Transfer=$line }
+            if ($line.StartsWith('TRACE r7jT TXFAIL ')) { $S.TxFailure=$line }
+            if ($line -cmatch '^ARB n=[1-9]\d* ') { $S.ArbitrationSeen=$true }
+            if ($line -cmatch '^RECOVERY event=[1-9]\d* ') { $S.RecoverySeen=$true }
+            if ($line -cmatch '^PASSIVE_RETURN us=(\d+)$') { $S.PassiveReturn=[long]$Matches[1] }
+            if ($line -cmatch '^REJECT kind=\d+ us=(\d+) ') { $S.RejectAt=[long]$Matches[1] }
+            if ($line -cmatch '^POST us=\d+ rx=\d+ cbb=\d+ fast=\d+ events=(\d+) ') { $S.PostEvents=[long]$Matches[1] }
+        }
+        if ($w.Phase -in 'Report','Done') { Exit-AckObservation $S 'Controller stopped' }
+    }
+    if ($w.Row.Length -gt 4096) {
+        $w.Row=''
+        Exit-AckObservation $S 'Incomplete USB data'
+    }
+}
+
+function Test-AckQuiet($S,[long]$Ms) {
+    return !$S.End -and $S.Start -lt 0 -and $S.Wire.Quiet -and $S.QuietCount -ge 2 -and $S.Wire.Phase -eq 'Passive' -and
+        !$S.Wire.Row -and $S.Wire.Rx -eq 0 -and
+        ($S.Wire.Events -eq 0 -or ($S.ConnectError -gt 0 -and $S.Wire.Events -eq 1 -and
+            $S.Watch-$S.SettleAt -ge 1000 -and $S.LastWatchUs-$S.SettleUs -ge 1000000)) -and
+        $S.Watch -ge 0 -and $Ms-$S.Watch -ge 0 -and $Ms-$S.Watch -lt 1000
+}
+
+function Start-AckClock($S,[long]$Ms) {
+    if ($S.Observing -ge 0 -or !(Test-AckQuiet $S $Ms)) { return }
+    if ($S.Wire.Mode -cin 'IDLE','EXT') { $S.Observing=$Ms }
+    elseif ($S.Wire.Mode -ceq 'OFF') { $S.Start=$Ms }
+}
+
+# In the running profile the operator, not CAN traffic, decides that
+# cranking is over. No hold or keypress can carry over from this phase.
+function Test-IdleConfirmation($S,[long]$Ms) {
+    return !$S.End -and $S.Wire.Mode -cin 'IDLE','EXT' -and $S.Start -lt 0 -and
+        $S.Observing -ge 0 -and $Ms -ge $S.Observing -and ($S.Wire.Mode -ceq 'EXT' -or $Ms-$S.Observing -lt $S.IdleObservationMs) -and
+        $S.Traffic -ge $S.Observing -and $Ms-$S.Traffic -ge 2000 -and
+        $S.Wire.Rx -gt 0 -and $S.Watch -ge $S.Observing -and $Ms-$S.Watch -lt 1000 -and
+        $S.Wire.Phase -in 'Passive','Compare' -and !$S.Wire.Row
+}
+
+function Confirm-StationaryIdle($S,[long]$Ms) {
+    if (!(Test-IdleConfirmation $S $Ms)) { return }
+    $S.Start=$Ms
+    $S.Hold=-1L
+}
+
+function Start-TimedSession($R) {
+    $s=$R.State
+    if (!$R.OneStart -or !$R.Connected -or $R.Failed -or !$R.Window.IsActive -or
+        $s.Wire.Mode -cne 'EXT' -or $s.Start -ge 0 -or !$R.Port.IsOpen -or $R.Port.BytesToRead) { return }
+    $ms=$R.Clock.ElapsedMilliseconds
+    Confirm-StationaryIdle $s $ms
+    if ($s.Start -lt 0) { return }
+    $R.Events.WriteLine("$ms operator confirmed stationary idle and authorised timed ACK and B")
+    $s.Timed=$true
+}
+
+function Revoke-TimedStart($R) {
+    $s=$R.State
+    if (!$s.Timed -or $s.End -or $s.ReadAt -ge 0) { return }
+    if ($s.Attempt -ge 0) { Exit-AckObservation $s 'Focus lost after ACK'; return }
+    $s.Timed=$false
+    $s.Start=-1L
+    $R.Events.WriteLine("$($R.Clock.ElapsedMilliseconds) operator cancelled Start before ACK")
+}
+
+function Test-PassiveTimeout($S,[long]$Ms) {
+    # A fragmented new row blocks arming but does not invalidate a fresh
+    # completed WATCH. Treat a missing or stale baseline separately.
+    return $S.Start -lt 0 -and $S.Observing -lt 0 -and $Ms -gt 9000 -and
+        ($S.QuietCount -lt 2 -or $S.Watch -lt 0 -or $Ms-$S.Watch -ge 1000)
+}
+
+function Test-AckOffer($S,[long]$Ms) {
+    # The human prompt is stable. This condition alone can never send a byte.
+    return !$S.End -and $S.Start -ge 0 -and $Ms-$S.Start -ge 0 -and !$S.ReleaseSpace -and
+        ($S.Wire.Mode -ceq 'EXT' -or $Ms-$S.Start -lt 5000) -and
+        $S.Attempt -lt 0 -and $S.Sent -lt 0 -and $S.Offer -and $S.Wire.Rx -gt 0 -and
+        $S.Wire.Phase -in 'Passive','Compare' -and $S.Watch -ge 0 -and
+        $Ms-$S.Watch -ge 0 -and $Ms-$S.Watch -lt 1000
+}
+
+function Start-AckHold($S,[long]$Ms,[bool]$Focused,[bool]$Repeat) {
+    # Called only on a new unmodified Space down in our own active window.
+    if ($Focused -and !$Repeat -and $S.Hold -lt 0 -and (Test-AckOffer $S $Ms)) { $S.Hold=$Ms }
+}
+
+function Stop-AckHold($S) { $S.Hold=-1L }
+
+function Clear-UnsentHold($S) {
+    if ($S.Wire.Mode -ceq 'EXT' -and $S.Attempt -lt 0 -and $S.Sent -lt 0) {
+        Stop-AckHold $S
+        $S.ReleaseSpace=$true
+    } else { Exit-AckObservation $S 'No opening during hold' }
+}
+
+function Get-SeriesDeadline($S) {
+    if ($S.Wire.Mode -ceq 'EXT') { if ($S.ArmAt -ge 0) { return $S.ArmAt+904000L }
+        return $S.Wire.AckTime+24000L }
+    if ($S.Wire.Mode -ceq 'IDLE') { return [Math]::Min($S.Start+615000L,$S.ReadAt+608000L) }
+    return [Math]::Min($S.Start+69000L,$S.ReadAt+63000L)
+}
+
+function Get-RestrictedDeadline($S) {
+    # Use the parser's original ACK clock. Renewals never extend the board window.
+    if ($S.Wire.Mode -ceq 'EXT') { return $S.Wire.AckTime+19500L }
+    return [Math]::Min($S.Start+9000L,$S.Confirmed+4000L)
+}
+
+function Get-ReadPromptDeadline($S) {
+    if ($S.Wire.Mode -ceq 'EXT') { return Get-RestrictedDeadline $S }
+    return [Math]::Min($S.Start+7000L,[Math]::Min($S.Confirmed+4000L,$S.ReadyAt+3000L))
+}
+
+# Key off immediately. Keep receiving the longer USB report until END or
+# two seconds of silence, even when an earlier STOP started the shutdown.
+function Test-ReportPending($S,[long]$Ms) {
+    if ($S.Wire.Phase -eq 'Done') { return $false }
+    if ($S.Wire.Phase -eq 'Report') { return $Ms-$S.Wire.Seen -lt 2000 }
+    return $S.Stop -ge 0 -and $Ms-$S.Stop -lt 2000
+}
+
+# Only a verified sample + raw reply advances freshness. Track the lowest
+# observed host minus device time so queued old data cannot look new simply
+# because Windows delivered it now. No dependency on the requested rate.
+function Update-ReadingClock($S,[long]$Ms,[long]$Delta,[bool]$Unread) {
+    $w=$S.Wire
+    if ($w.PairFault -or $w.Pair -ne $w.CountRead -or $w.Pair -lt $S.LastPair -or
+        $Ms -lt $S.LastLink) { Exit-AckObservation $S 'Invalid stream timing'; return }
+
+    if ($Delta -gt 250 -and !$S.Delay) { $S.Delay=$Delta }
+    if ($w.Pair -gt $S.LastPair) {
+        $device=[long]($w.Elapsed/1000)
+        $offset=$S.LastLink-$device
+        if (!$S.LastPair -and $Delta -gt 250) {
+            # The Tough entered NORMAL after B was written. Add only measured
+            # device time to that lower bound. USB delivery cannot refresh it.
+            if (!$S.NormalUs -or $w.ArmUs -le $S.NormalUs -or $S.FreshAt -ge 0) {
+                Exit-AckObservation $S 'Invalid stream timing'
+                return
+            }
+            $earliest=$S.ReadAt+[long][Math]::Floor(($w.ArmUs-$S.NormalUs+$w.Elapsed)/1000.0)
+            $offset=[Math]::Min([long]$offset,[long]($earliest-$device))
+        }
+        # Earlier host arrival after a backlog lowers the freshness estimate.
+        # Both clocks must still advance and the pair must match.
+        if (!$S.LastPair -or $offset -lt $S.Offset) { $S.Offset=$offset }
+        $S.FreshAt=$S.Offset+$device
+        $S.LastPair=$w.Pair
+    }
+
+    # A delayed display can catch up across multiple ticks. Keep acquiring
+    # while input drains. Never publish a partial pair or queue a command.
+    if ($S.Delay -and !$Unread -and !$w.Row -and !$w.Pending -and $w.Pair -gt $S.BeforeDelay) {
+        $S.PauseMs=$S.Delay
+        $S.Pauses++
+        $S.Delay=0L
+    }
+    if (!$S.Delay) { $S.BeforeDelay=$w.Pair }
+}
+
+function Update-AckSession($S,[long]$Ms,[bool]$Focused,[bool]$Down,[bool]$Unread) {
+    $w=$S.Wire
+    $delta=$Ms-$S.LastTick
+    if (!$S.End -and $S.Start -ge 0) {
+        $late=$S.LastTick -ge 0 -and $delta -gt 250
+        if ($S.LastTick -ge 0 -and $delta -lt 0) { Exit-AckObservation $S 'Monitor stalled' }
+        elseif ($w.Mode -ceq 'EXT' -and $w.Phase -ceq 'Reading' -and
+                $S.ReadAt -ge 0 -and $S.Confirmed -ge 0 -and $w.Pair -gt 0) {
+            if (!$late) { $delta=0L }
+            Update-ReadingClock $S $Ms $delta $Unread
+        } elseif ($late -and $w.Mode -ceq 'EXT' -and $S.Attempt -lt 0 -and $S.Sent -lt 0) {
+            # A Windows delay before any write can cancel a gesture, not the run.
+            # The WATCH freshness check below still applies.
+            if ($S.Timed) { $S.WaitWatch=$Ms }
+            elseif ($S.Hold -ge 0) { Clear-UnsentHold $S }
+        } elseif ($late -and $w.Mode -ceq 'EXT' -and $S.Confirmed -ge 0 -and
+                  $S.ReadAt -lt 0 -and $w.Phase -in 'Restricted','ReadReady') {
+            # Drain queued input before trusting a subsequent READY or LINK.
+            # Never carry an unsent key press across a host pause.
+            $S.WaitLink=$Ms
+            $S.DeferredB=$true
+        } elseif ($late -and $w.Mode -ceq 'EXT' -and $S.ReadAt -ge 0 -and
+                  $S.Confirmed -ge 0 -and !$w.Pair -and $w.Phase -in 'Normal','Reading') {
+            # The one B command is already committed. Only the original
+            # NORMAL / first-pair deadlines below apply during qualification.
+        } elseif ($late -and $w.Mode -ceq 'EXT' -and $w.Phase -in 'PendingAck','PendingRead') {
+            # Already sent. A scheduling delay cannot authorise a second write.
+            # Keep the ACK confirmation and link deadlines below.
+        } elseif ($late) { Exit-AckObservation $S 'Monitor stalled' }
+    }
+    $S.LastTick=$Ms
+    if ($S.Start -lt 0) {
+        if ($S.Observing -ge 0) {
+            if ($Ms -lt $S.Observing -or $Ms-$S.Watch -ge 1000) {
+                Exit-AckObservation $S 'Lost passive status'
+            } elseif ($w.Mode -cne 'EXT' -and $Ms-$S.Observing -ge $S.IdleObservationMs) {
+                Exit-AckObservation $S 'Idle observation expired'
+            }
+        }
+        return
+    }
+    if (($S.ReadAt -ge 0 -and $Ms -ge (Get-SeriesDeadline $S)) -or
+        ($S.ReadAt -lt 0 -and $w.Mode -cne 'EXT' -and $Ms-$S.Start -ge 9000)) {
+        Exit-AckObservation $S 'Time limit'
+    }
+    if ($S.Sent -ge 0) {
+        if ($S.Confirmed -lt 0) {
+            if ($Ms-$S.Sent -ge 1250) { Exit-AckObservation $S 'No ACK confirmation' }
+        } elseif ($S.ReadAt -lt 0 -and $Ms -ge (Get-RestrictedDeadline $S)) {
+            Exit-AckObservation $S 'Observation complete'
+        } elseif ($w.Mode -ceq 'EXT' -and $w.Phase -ceq 'Normal') {
+            if ($Ms-$S.LastLink -ge 3500) { Exit-AckObservation $S 'Normal link timeout' }
+        } elseif ($w.Mode -ceq 'EXT' -and $w.Phase -ceq 'Reading' -and !$w.Pair) {
+            # Allow the first qualified send before 3000 ms, up to 1500 ms to drain
+            # and USB delivery. Data still blanks at 750 ms.
+            if ($Ms-$S.LastLink -ge 5000) {
+                if ($w.Pending) { Exit-AckObservation $S 'USB timing record missing' }
+                else { Exit-AckObservation $S 'No first USB reading' }
+            }
+        } elseif ($Ms-$S.LastLink -ge $(if ($w.Phase -ne "Reading" -or $w.Mode -ne "EXT") {1250} elseif ($w.MissAt) {3200} else {2300})) {
+            if ($w.Pending) { Exit-AckObservation $S 'USB timing record missing' }
+            else { Exit-AckObservation $S 'Lost link status' }
+        }
+        # Cancel an in-flight request too. Never repeat ACK.
+        if ($S.End -and ($S.Confirmed -ge 0 -or $Ms-$S.Sent -lt 1250) -and $S.Stop -lt 0 -and
+            $w.Phase -notin 'Report','Done','Stopping') {
+            $S.Stop=$Ms
+            $null=Get-R7hLine $w X $Ms
+            return 'STOP'
+        }
+        return
+    }
+    if (!$Down) { $S.ReleaseSpace=$false }
+    if ($w.Mode -cne 'EXT' -and $Ms-$S.Start -ge 5000) { Exit-AckObservation $S 'No ACK command issued' }
+    if ($S.Watch -lt 0 -or $Ms-$S.Watch -ge 1000) { Exit-AckObservation $S 'Lost passive status' }
+    if ($S.Timed) {
+        if ($w.Mode -cne 'EXT' -or $S.Watch -le $S.WaitWatch -or $Ms -le $S.Start) { return }
+    } else {
+        if (!$Focused -or !$Down -or $S.End) { Stop-AckHold $S; return }
+        if ($S.Hold -lt 0) { return }
+        $held=$Ms-$S.Hold
+        if ($held -lt 0) { Exit-AckObservation $S 'Monitor stalled'; return }
+        if ($held -ge 1500) { Clear-UnsentHold $S; return }
+        if ($held -lt 300) { return }
+    }
+    if ($Unread -or !(Test-AckOffer $S $Ms)) { return }
+    # Keep the original complete-row, fresh READY and 25 ms qualification.
+    # Try near the beginning of a new offer, rather than the end of an old one.
+    if ((Get-R7hChoice $w $Ms) -cne 'A') { return }
+    if ($Ms-$w.Since -gt 55 -and $Ms-$w.Since -lt 500) { return }
+    # A proposal only. Do not consume the protocol transition until a write.
+    return 'ACK ONLY'
+}
+
+# Minimum live proof of shutdown. The saved review separately checks the entire run.
+function Test-ExtendedReturn($S) {
+    $r=$S.ReturnRows
+    $n=$S.Wire.CountRead
+    if ($r.TERMINAL -or $S.ConflictingReport -or $S.Stop -ge 0 -or $S.End -cne 'Controller stopped' -or
+        $S.Wire.Row -or $S.Wire.Pending -or $S.Wire.PairFault -or $n -lt 1200 -or $n -ge 18000 -or
+        $r.BEGIN -cne 'BEGIN r29 route=0 limit=18000 attempted=1' -or
+        $r.result -cnotmatch "^r29 COMPLETE attempts=$n valid=$n reason=0 peak_us=\d+$" -or
+        $r.END -cne "END r29 rows=$n" -or
+        $r.REJECT -cne 'REJECT kind=0 us=0 irq=0 capture=00 counters=0 flags=0' -or
+        $r.PASSIVE_RETURN -cne "PASSIVE_RETURN us=$($S.PassiveReturn)") { return $false }
+    $r.Back=$S.PassiveReturn
+    try { $history=Get-RecoveryHistory $r $S.PriorLosses $S.Wire.ArmUs $n }
+    catch { return $false }
+    $expected=2*$n
+    $issued=$expected+$history.TotalLoss+$history.Misses
+    if ($r.DRIVER -cne "DRIVER issued=$issued veto=0 retired=1" -or
+        $r.TRANSFER -cnotmatch "^TRANSFER joined=([1-9]\d{0,17}) arm=$($S.Wire.ArmUs) stop=(\d{1,18}) rx=\d+ clients=0 submitted=$issued confirmed=$expected$") { return $false }
+    $stop=[long]$Matches[2]
+    if ([long]$Matches[1] -ge $S.Wire.ArmUs -or $S.Wire.ArmUs-[long]$Matches[1] -ge 3000000 -or $stop -le $S.Wire.ArmUs -or $stop -gt $S.PassiveReturn) { return $false }
+    return $r.POST -cmatch '^POST us=(\d{1,18}) rx=\d+ cbb=\d+ fast=\d+ events=0 first=\d+ last=\d+$' -and
+        [long]$Matches[1] -ge $S.PassiveReturn
+}
+
+# The parser only advances Pair and the associated values after a matching
+# timing row and payload. An incomplete next sample cannot change this summary.
+function Get-SessionProgress($S) {
+    $w=$S.Wire
+    if (!$w.Pair) { return 'No matched sample and reply pairs.' }
+    $span=($w.ArmUs+$w.Elapsed-$w.FirstUs)/1000000.0
+    $rate=if ($w.Pair -gt 1) { '{0:F2} Hz' -f $w.Measured } else { 'rate pending' }
+    $last='Last recorded {0} C, {1:F3} V throttle, {2} RPM.' -f $w.Temp,($w.Mv/1000.0),$w.Rpm
+    return ('{0} matched pairs over {1:F3} s, {2}. {3} See review for completion and return.' -f $w.Pair,$span,$rate,$last)
+}
+
+function Get-AckOutcome($S) {
+    if ($S.Attempt -ge 0 -and $S.Sent -lt 0) { return 'USB write failed. Delivery unknown. No retry.' }
+    if ($S.Sent -lt 0) { return 'Passive only. No ACK command. No staged report expected.' }
+    if ($S.Confirmed -lt 0 -and $S.AckReceipt) { return 'Tough received ACK. No restricted mode confirmation.' }
+    if ($S.Confirmed -lt 0) { return 'ACK attempted. No restricted mode confirmation.' }
+    $msg=if ($S.Progress) { 'Restricted mode confirmed. Read B ready seen.' }
+         else { 'Restricted mode confirmed. Read B ready not seen.' }
+    if ($S.Wire.Phase -ne 'Done') { $msg+=' Stop report incomplete.' }
+    elseif ($S.Stop -ge 0) { $msg+=' Stop report received.' }
+    if ($S.ReadAt -ge 0 -and $S.Wire.Mode -ceq 'EXT') { $msg+=" Samples $($S.Wire.CountRead)." }
+    elseif ($S.ReadAt -ge 0) { $msg+=" Samples $($S.Wire.CountRead)/$($S.Wire.Limit)." }
+    if ($S.Result) { $msg+=" $($S.Result)" }
+    if ($S.RecoverySeen) { $msg+=' Early CAN error recorded. Check saved review.' }
+    if ($S.ReturnRows.GAP) { $msg+=' Between-read interruption recorded. Check saved review.' }
+    if ($S.ArbitrationSeen) { $msg+=' Arbitration event recorded. Check saved review.' }
+    if ($S.Wire.Drained) { $msg+=" Late replies excluded $($S.Wire.Drained)." }
+    if ($S.Wire.CountRead) { $msg+=" Last $($S.Wire.Temp) C." }
+    if ($S.Wire.Phase -eq 'Done' -and $S.ReadAt -ge 0) {
+        if ($S.Wire.Mode -ceq 'EXT' -and ($S.Wire.Move -ne 5 -or $S.Wire.Pair -ne $S.Wire.CountRead -or $S.Result -notlike 'COMPLETE *')) { $msg+=' Extended evidence incomplete.' }
+        elseif (!$S.PassiveReturn) { $msg+=' No verified passive return.' }
+        elseif ($S.PostEvents -lt 0) { $msg+=' Missing post-return log.' }
+        elseif ($S.PostEvents -or $S.RejectAt) { $msg+=" Review post-return log ($($S.PostEvents) errors)." }
+        elseif ($S.Wire.Mode -ceq 'EXT' -and !(Test-ExtendedReturn $S)) { $msg+=' Extended return evidence incomplete.' }
+        else { $msg+=' Passive return confirmed.' }
+    }
+    return $msg
+}
+
+# Driver for one existing connection. Injected ports/clock allow device-free tests.
+function Invoke-AckTick($R) {
+    $s=$R.State
+    $p=$R.Port
+    if (!$p.IsOpen) { throw 'USB not connected' }
+    for ($i=0;$i -lt 8 -and $p.BytesToRead -gt 0;$i++) {
+        $n=$p.Read($R.Buffer,0,[Math]::Min([int]$p.BytesToRead,$R.Buffer.Length))
+        if ($n -le 0) { throw 'USB stream ended' }
+        $R.Raw.Write($R.Buffer,0,$n)
+        $R.Raw.Flush()
+        Read-AckBytes $s ([Text.Encoding]::ASCII.GetString($R.Buffer,0,$n)) $R.Clock.ElapsedMilliseconds
+        if ($s.Wire.Phase -eq 'Report' -and !$R.EndLogged) { break }
+    }
+    if ($s.Timed -and !$R.Window.IsActive) { Revoke-TimedStart $R }
+    $held=& $R.Space
+    $time=$R.Clock.ElapsedMilliseconds
+    # Opening the extended logger authorises passive capture only. Drain all
+    # waiting input first so early traffic cannot masquerade as a quiet baseline.
+    if ($s.Wire.Mode -ceq 'EXT' -and $s.Observing -lt 0 -and $s.Start -lt 0 -and
+        !$s.End -and !$p.BytesToRead) {
+        Start-AckClock $s $time
+        if ($s.Observing -ge 0) { $R.Events.WriteLine("$time passive observation started on quiet USB") }
+    }
+    $pauses=$s.Pauses
+    $waitBefore=$s.WaitLink
+    $cmd=Update-AckSession $s $time $held $held ($p.BytesToRead -gt 0)
+    if ($s.WaitLink -gt $waitBefore) { $R.Events.WriteLine("$time deferred B pending fresh link") }
+    if ($pauses -ne $s.Pauses) {
+        $R.Events.WriteLine("$time deferred display elapsed_ms=$($s.PauseMs) pairs=$($s.Wire.Pair)")
+    }
+    if ($cmd -ceq 'ACK ONLY') {
+        # Stage the parser transition on a copy. Late input invalidates this
+        # proposal only. The next tick must parse it and qualify from scratch.
+        $next=$s.Wire.Clone()
+        $line=Get-R7hLine $next A $time
+        if ($line -cne "ACK ONLY`n") { throw 'Invalid ACK proposal' }
+        $down=& $R.Space
+        $pending=$p.BytesToRead
+        $now=$R.Clock.ElapsedMilliseconds
+        $delay=$now-$time
+        $age=$now-$s.Wire.Since
+        if ($s.Timed -and !$R.Window.IsActive) {
+            Revoke-TimedStart $R
+        } elseif (!$s.Timed -and (!$down -or $s.Hold -lt 0)) {
+            Stop-AckHold $s
+            $R.Events.WriteLine("$now hold cancelled - key or focus lost")
+        } elseif ($delay -lt 0 -or ($delay -gt 250 -and $s.Wire.Mode -cne 'EXT')) {
+            Exit-AckObservation $s 'Monitor stalled'
+        } elseif ($s.Wire.Mode -cne 'EXT' -and $now-$s.Start -ge 5000) {
+            Exit-AckObservation $s 'No ACK command issued'
+        } elseif ($now-$s.Watch -ge 1000) {
+            Exit-AckObservation $s 'Lost passive status'
+        } elseif ($s.Timed -and $delay -gt 250) {
+            $s.WaitWatch=$now
+        } elseif (!$s.Timed -and ($delay -gt 250 -or $now-$s.Hold -ge 1500)) {
+            Clear-UnsentHold $s
+        } elseif ($pending -gt 0 -or $delay -gt 10 -or ($age -gt 55 -and $age -lt 500)) {
+            $R.Events.WriteLine("$now deferred bytes=$pending elapsed_ms=$delay ready_ms=$age")
+        } elseif (!$s.End -and $s.Attempt -lt 0) {
+            # Even a failed write could have delivered bytes. Never try twice.
+            $s.Attempt=$now
+            $s.Hold=-1L
+            try { $p.Write($line) } catch {
+                Exit-AckObservation $s 'USB write failed'
+                $R.Events.WriteLine("$now ACK write error - delivery unknown")
+                throw
+            }
+            $s.Wire=$next
+            $s.Sent=$now
+            $method=if ($s.Timed) {'timed'} else {'manual'}
+            $R.Events.WriteLine("$now $method ACK ONLY")
+        }
+    } elseif ($cmd -ceq 'STOP') {
+        $p.Write("STOP`n")
+        $R.Events.WriteLine("$time STOP")
+    } elseif ($cmd) { throw 'Blocked other command' }
+    if ($s.Confirmed -ge 0 -and !$R.AckLogged) {
+        $R.AckLogged=$true
+        $R.Events.WriteLine("$($s.Confirmed) restricted mode confirmed")
+    }
+    if ($s.Progress -and !$R.ReadyLogged) {
+        $R.ReadyLogged=$true
+        $R.Events.WriteLine("$time Read B ready / no request")
+    }
+    if ($s.Timed -and $s.Sent -ge 0 -and $s.Confirmed -ge 0 -and $s.Progress -and
+        !$s.End -and $s.ReadAt -lt 0 -and $s.Wire.Mode -ceq 'EXT') {
+        Invoke-ReadSeries $R
+    }
+    if ($s.End -and !$R.EndLogged) {
+        $R.EndLogged=$true
+        $R.Events.WriteLine("$time ignition off cue - $($s.End)")
+    }
+}
+
+# An exception in rendering, storage or the pump must not leave the USB
+# connection open with a confirmed controller still acquiring. No reconnect.
+function Stop-FailedMonitor($R) {
+    $R.Failed=$true
+    $s=$R.State
+    Exit-AckObservation $s 'Monitor error or disconnect'
+    if ($s.Sent -ge 0 -and $s.Stop -lt 0 -and $s.Wire.Phase -notin 'Report','Done','Stopping') {
+        $s.Stop=$R.Clock.ElapsedMilliseconds
+        try {
+            if ($R.Port.IsOpen) {
+                $R.Port.Write("STOP$([char]10)")
+                $R.Events.WriteLine("$($s.Stop) STOP")
+            }
+        } catch { $s.End='Monitor error. STOP delivery unknown' }
+    }
+}
+
+function Test-SeriesReady($S,[long]$Ms) {
+    if ($S.WaitLink -ge 0 -and $S.LastLink -le $S.WaitLink) { return $false }
+    return !$S.End -and $S.Confirmed -ge 0 -and $S.Progress -and $S.ReadAt -lt 0 -and
+        $S.ReadyAt -ge 0 -and $Ms -lt (Get-ReadPromptDeadline $S) -and
+        $Ms -ge $S.LastLink -and $Ms-$S.LastLink -lt 1000 -and (Get-R7hChoice $S.Wire $Ms) -ceq 'B'
+}
+
+function Invoke-ReadSeries($R) {
+    $s=$R.State
+    $p=$R.Port
+    $ms=$R.Clock.ElapsedMilliseconds
+    if (!(Test-SeriesReady $s $ms)) {
+        if (!$s.End -and $s.Wire.Mode -ceq 'EXT' -and $s.Progress -and $s.ReadAt -lt 0 -and $s.Wire.Row) {
+            $s.DeferredB=$true
+        }
+        return
+    }
+    $next=$s.Wire.Clone()
+    $line=Get-R7hLine $next B $ms
+    $expected=if ($s.Wire.Mode -cin 'IDLE','EXT' -and $s.Observing -ge 0 -and $s.Start -gt $s.Observing) { "READ B $($s.Wire.Mode)`n" } else { "READ B 120`n" }
+    if ($s.Wire.Renewed -and $s.Wire.Mode -ceq 'EXT' -and $s.Observing -ge 0 -and $s.Start -gt $s.Observing) {
+        $expected='READ B EXT '+($s.Wire.Renewed+1)+[char]10
+    }
+    # Finish the relatively expensive protocol checks before sampling the
+    # port. Recheck deadlines after the OS call, immediately before commit.
+    $until=Get-ReadPromptDeadline $s
+    $pending=$p.BytesToRead
+    $now=$R.Clock.ElapsedMilliseconds
+    if ($line -cne $expected -or !$R.Window.IsActive -or !$p.IsOpen -or $s.End -or
+        $now -lt $ms -or $now -lt $s.LastTick -or
+        $now -ge $until -or
+        $now-$s.Wire.AckTime -ge 19500) {
+        Exit-AckObservation $s 'Read cancelled at USB check'
+        return
+    }
+    $stale=$now-$s.LastTick -gt 250 -or $now-$s.LastLink -ge 1000 -or $now-$s.Wire.Seen -ge 1250
+    if ($pending -or $now-$ms -gt 10 -or $stale) {
+        # Discard this proposal. Requalify from the parsed state on the next
+        # timed tick or manual key-down. Never queue bytes or extend the deadline.
+        if ($s.Wire.Mode -ceq 'EXT') {
+            if ($stale) { $s.WaitLink=$now }
+            $s.DeferredB=$true
+            $R.Events.WriteLine("$now deferred B bytes=$pending elapsed_ms=$($now-$ms)")
+            return
+        }
+        Exit-AckObservation $s 'Read cancelled at USB check'
+        return
+    }
+    $s.DeferredB=$false
+    $s.ReadAt=$now
+    try { $p.Write($line) } catch { Exit-AckObservation $s 'Read delivery unknown'; throw }
+    $s.Wire=$next
+    $method=if ($s.Timed) {'timed'} else {'manual'}
+    $R.Events.WriteLine("$now $method $($line.TrimEnd())")
+}
