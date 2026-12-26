@@ -5,6 +5,10 @@ The ToughC5 shows coolant temperature, throttle voltage and live polling rate. T
 
 **Evidence boundary**  R18 completed the stationary vehicle trial. R32 is installed and passive. Vehicle testing is pending. See RESULTS.md for the measured outcomes and ROADMAP.md for open work.
 
+## Offline driving display
+
+[Open the synthetic demonstration source](Offline/Seven-Demo.html) or download its raw HTML and open it locally. The self-contained demo compares the engine and GPS layouts, simulates a 15-light bar and rehearses a manual start without a laptop. It uses generated values only. [C++ controls](Offline/controls.hpp) and [the replay model](Offline/model.cpp) are included. The browser module has no imports or hardware access.
+
 ## R32 instrument preview
 
 The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hpp) are selected source excerpts from the signed build. They use the R32 display interface. The earlier R29 snapshot and download remain separate. [Testing and limitations](ROADMAP.md#r32-instrument-candidate).

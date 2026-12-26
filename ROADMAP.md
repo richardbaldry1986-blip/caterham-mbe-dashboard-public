@@ -37,3 +37,7 @@ Coolant alternates with COLD or WARMING below 80 °C. Amber numerals start at 10
 The planned three-minute stationary session keeps the first two minutes for RPM timing. Eligible later slots substitute an intake and ECU supply read at most once per second. It cannot extend the age of the RPM, coolant or throttle readings. This preserves the 20 Hz ceiling and one outstanding request. Physical shift lights remain disabled. Fan reporting awaits a verified source.
 
 An ideal offline schedule exercised 3,580 exchanges including 55 substitutions. Typed reply checks, gauge timing, missing data and recovery, logger tests and signed loopback passed. The R32 signed wireless installation was accepted. Eight passive USB checks and the on-screen listen-only indication passed. Vehicle validation remains open.
+
+## Offline development after R32
+
+The browser rehearsal starts in a passive state and requires fresh local confirmation. Reset, power loss and loss of supervision invalidate the current rehearsal. The adaptive layout removes stale speed immediately, switches to the engine view after three seconds and waits for 1.5 seconds of stable fixes before returning to the road view. The colour bar is illustrative. The installed firmware still requires a laptop for commissioning. The host installer recognises R32 in maintenance mode and checks a proposed signed release against the current version before USB pairing.

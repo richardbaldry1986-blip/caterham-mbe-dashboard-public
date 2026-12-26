@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'">
+<title>Seven · Instrument rehearsal</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101716;color:#f4f7f3;font:15px/1.5 system-ui}main{max-width:1000px;padding:32px 24px;margin:auto}
+header,.row,.line{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+small,.tag{color:#9de2c4;font:700 12px ui-monospace,monospace;letter-spacing:1px;text-transform:uppercase}
+h1{font-size:clamp(26px,4vw,38px);margin:4px 0 20px;letter-spacing:-1px}h2{font-size:20px;margin:0}
+section{border-top:1px solid #42514c;padding:20px 0}button,select{background:#263532;color:white;border:1px solid #415650;padding:10px 13px;border-radius:7px;font:600 14px system-ui;cursor:pointer}
+button[aria-pressed=true],.main{background:#a8ebcd;color:#0d251c}button:hover,select:hover{border-color:#a8ebcd}button:focus-visible,select:focus-visible{outline:3px solid #f9b444}
+p{color:#b4c6be;margin:8px 0 14px}.panels{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin:20px 0 12px}
+.dash{width:100%;display:block;border-radius:10px;background:black;box-shadow:0 0 0 5px #293632}
+.group{display:flex;gap:6px;flex-wrap:wrap}#strip{display:grid;grid-template-columns:repeat(15,1fr);gap:5px;background:#040807;padding:9px 10px;border-radius:9px}
+i{height:13px;border-radius:3px;background:#293332}#trace{width:100%;height:85px;display:block;margin:10px 0 0}
+input{accent-color:#a8ebcd}#seek{width:100%;margin:0 0 12px}output{font-variant-numeric:tabular-nums;font-weight:700}
+#hold{touch-action:none;user-select:none;min-width:165px}#status{font:700 16px monospace;color:#a8ebcd}
+footer{font-size:13px;color:#9bb0a5}.line{margin:12px 0}
+@media(max-width:720px){main{padding:20px 14px}.panels{grid-template-columns:1fr}#engine{display:none}#status{font-size:14px}}
+</style>
+<main><header><small>Seven &nbsp; / &nbsp; Roadsport SV</small><small id="source"></small></header>
+<h1>Instruments in motion</h1>
+<section><div class="row"><div class="group"><select id="clip" aria-label="RPM run"></select><button id="peak">Jump to peak</button></div>
+<div class="group"><button id="gps" aria-pressed="true">RaceBox</button><button id="force" aria-pressed="false">Engine only</button></div></div>
+<div class="panels"><canvas id="auto" class="dash" width="640" height="480" aria-label="Adaptive dashboard"></canvas><canvas id="engine" class="dash" width="640" height="480" aria-label="Engine layout comparison"></canvas></div>
+<div class="line"><span id="mode"></span><small>15 LEDs · simulation</small></div>
+<div id="strip"></div>
+<canvas id="trace" width="920" height="85" aria-label="RPM history with cue thresholds"></canvas>
+<input id="seek" type="range" min="0" max="10000" step="1" aria-label="Replay position">
+<div class="row"><div class="group"><button class="main" id="play">Replay</button><select id="rate" aria-label="Playback speed"><option value="1">1× speed</option><option value=".25">¼ speed</option></select><button id="loss">Drop RPM for 1 s</button></div><output id="metric"></output></div>
+<div class="line"><label for="test">Display check</label><select id="test"><option value="normal">Recorded gauges</option><option value="digits">128 mph · fit check</option><option value="high">107°C · amber</option><option value="hot">112°C · critical</option><option value="lost">ECU data lost</option></select></div>
+<p id="explain"></p>
+<footer>Proposed 5,000–7,000 rpm ramp. Lights go dark after 100 ms without an RPM event. Speed is simulated. Temperatures and voltage show the last change in the clip. Hz counts RPM events.</footer>
+</section>
+<section><div class="row"><h2>Standalone start rehearsal</h2><span id="status"></span></div>
+<p>Separate stationary simulation. Wait for READY, hold Start for two seconds, then release. Try a signal gap or power loss. No vehicle connection.</p>
+<div class="group"><button id="hold">Hold Start</button><button id="gap">Signal gap</button><button id="stop">Stop</button><button id="reset">Reset</button><button id="power">Power off</button></div>
+<p id="note"></p></section></main>
+<script>
+const $=id=>document.getElementById(id),clips=[];
+const bytes=Uint8Array.from(atob('AGFzbQEAAAABOQhgBH9/f38AYAN/f38AYAZ/f39/f38Bf2ABfwF/YAR/f39/AX9gA39/fwF/YAV/f39/fwF/YAABfwMREAABAgMEBQQEBgcFBAcHBwMFAwEAEQYJAX8BQYCAwAALB1YKBm1lbW9yeQIAA2N1ZQAEBmxheW91dAAFBHN0ZXAABwV0b2tlbgAJBmFjY2VwdAAKB3Zpc2libGUADAdob2xkaW5nAA0FcmVhZHkADgZjb2xvdXIADwqMExDCBQECfwJAAkAgAkEBcQ0AIABBADoADCAAKAIARQ0BIAAgATYCBCAAQQA2AgAgACAAKAIIQQFqNgIIDwsgAkECcSEEAkAgA0EBRw0AIABBADYCACAAQQA6AAwgAEEBQQYgBBsgARCBgICAAA8LAkACQCAAKAIAIgVBBUYNACAFDQEgAEEBQQYgBBsgARCBgICAAA8LAkACQCACQRRxQQRHDQAgASAAKAIEa0H0A0kNAQsgAEEAOgAMIAAgATYCBCAAQQc2AgAgACAAKAIIQQFqNgIIDwsgA0EGRw0BIABBgAI7AQwgAEEHQQYgBBsgARCBgICAAA8LAkAgBA0AAkACQCAFQXpqDgIDAAELIAAgATYCBCAAQQY2AgAPCyAAQQE7AQwgACABNgIEIABBBTYCACAAIAAoAghBAWo2AggPCwJAAkAgBUF6ag4CAAIBCyAAIAE2AgQgAEEBNgIAIAAgACgCCEEBajYCCA8LAkACQCACQQRxRQ0AIAJBkAFxDQAgA0EFRw0BCyAAQQE7AQwgACABNgIEIABBBTYCACAAIAAoAghBAWo2AggPCwJAIAVBAUcNAAJAIAJBCHFFDQAgACABNgIEDwsgASAAKAIEa0H0A0kNASAAIAE2AgQgAEECNgIADwsCQCADQQJHDQAgBUECRw0AIAAgATYCBCAAQQM2AgAPCwJAAkAgBUF9ag4CAAECCwJAIAEgACgCBGtBwKkHSQ0AIABBATsBDCAAIAE2AgQgAEEFNgIAIAAgACgCCEEBajYCCA8LIAJBKHFBIEcNASACQcAAcUUNASADQQNHDQEgACABNgIEIABBBDYCACAAQQA6AA0PCwJAIANBBEYNACACQegAcUHgAEcNACABIAAoAgRrQcj2JEkNAQsgAEEBOwEMIAAgATYCBCAAQQU2AgAgACAAKAIIQQFqNgIICwtHAAJAIAAoAgAgAUYNAAJAAkACQCABDggBAQICAgACAQILIABBATsBDAsgACAAKAIIQQFqNgIICyAAIAI2AgQgACABNgIACwvdAgEEfyABEIOAgIAAIQYCQAJAIAIgA2tB4wBLDQAgBEUNACAFQQ9HDQAgBkUNACABKAIIIARPDQELIABBADYCAEEADwsCQAJAAkACQCAAKAIAIgJFDQAgAyAAKAIEa0HkAEkNASAAQQA2AgALIAAgAzYCBCABKAIMIQMMAQsgACADNgIEAkAgAiABKAIMIgNNDQBBACECIABBADYCAAwCCyADIAEoAgQiByABKAIAIgZrIAJBf2psakF+aiEFIANBf2ohCCAGIAdrIQkgASgCECAEaiEHA0AgByAFIAhuIAZqTw0CIAAgAkF/aiICNgIAIAUgCWohBSACDQALC0EAIQILAkAgAiADTw0AIANBf2ohBSACIAEoAgQgASgCACIGayIIbEF+aiEBA0AgAyABaiAFbiAGaiAESw0BIAAgAkEBaiICNgIAIAEgCGohASADIAJHDQALIAMhAgsgAgtpAQV/QQAhAQJAIAAoAgAiAiAAKAIQIgNNDQAgACgCBCIEIAJNDQAgACgCCCIFIARJDQAgBUH//wNLDQAgACgCDCIAQX5qQT5LDQAgBCACayICIABBf2oiAEkNACADIAIgAG5JIQELIAELIQBBlIDAgABBgIDAgAAgACABIAJBD0EAIAMbEIKAgIAACxoAQZyAwIAAIAAgAUEARyACQQBHEIaAgIAAC68BAQF/AkACQCABIAAoAggiBEkNACABIARrQbgXSw0AIANFDQELIAAgATYCBCAAQQA7AQALIAAgATYCCEEAIQQCQCADDQACQCAALQABIAJGDQAgACABNgIEIAAgAjoAAQsgASAAKAIEayEBAkACQAJAIAINAEEBIQMgAUG3F00NAkEAIQEMAQtBAiEDIAFB3AtJDQFBASEBCyAAIAE6AAALIANBACAALQAAGyEECyAECxkAQaiAwIAAIAAgASACQQBHIAMQiICAgAALwwQBBX8CQAJAAkACQCAALQAiDQAgACABNgIQIABBAToAIiAEQQFGIQUgACgCACEGDAELAkAgASAAKAIQIgdPDQAgACABNgIQQQEhCCAAQQE6ACIgBEEBRiEFIAAoAgAhBgwCCyAAIAE2AhBBASEIIABBAToAIiAEQQFGIQUgACgCACEGIAEgB2tB+gFLDQELQQAhCAJAIARBf2oOBQEAAAABAAtBACEIIAJBA3FBA0YNAQsgAEEAOwEgC0EAIQdBBSAEIARBACAFGyAEQXxqQQNJGyIEIARBAUcbIAQgBkEERhsgBCAIGyEEAkACQAJAIAJB5wBxQecARw0AIAhFDQELIARFIAZBAkZxIQhBACEJDAELIARFIAZBAkZxIQggAkGYAXFFIgdBAXQhCQsgCSAEIAgbIQQCQCAGQQNHDQACQCAHIARFcQ0AIABBADsBICAAIAE2AhgMAQtBACEEIAEgACgCGGtB6AdJDQACQCADDQBBACEEAkAgAC0AIUEBRw0AQQNBACABIAAoAhRrQbBwakG4F0kbIQQLIABBATsBIAwBCyAALQAhIQgCQAJAIAAtACANACAIQQFxDQEMAgsCQCAIQQFxIggNACAAIAE2AhQgAEEBOgAhDAILIAhFDQELIAEgACgCFGtBiCdJDQBBACEEIABBADsBIAsgACABIAIgBBCAgICAAAJAIAVBf3MgACgCACIEIAZGcQ0AIABBADsBICAAQQA6ACMgACABNgIYIAAgACgCHEEBajYCHAsgBAsLAEEAKALEgMCAAAsUAEGogMCAACAAIAEgAhCLgICAAAuBAQEBf0EAIQQCQCAAKAIAQQRHDQAgACgCHCABRw0AIAAoAgQgA0sNACAAKAIQIgEgA0kNACACRQ0AIAEgA2tB7QVLDQACQCAALQAjQQFHDQAgACgCJCACTw0BIAAoAiggA08NAQsgACADNgIoIAAgAjYCJCAAQQE6ACNBASEECyAEC0YBAX9BACEAAkBBACgCqIDAgABBBEcNAEEAIQBBAC0Ay4DAgABBAUcNAEEAKAK4gMCAAEEAKALQgMCAAGtB7gVJIQALIAALIQBBACgCuIDAgABBACgCvIDAgABrQQBBAC0AyYDAgAAbCxoAQQAtAMiAwIAAQQBBACgCqIDAgABBA0YbC0AAAkAgAEGIJ08NAEH//wMPCwJAIABB8C5PDQBB4A8PCwJAIABB5DJPDQBB4P8DDwtBoPoDQYDwAyAAQdg2SRsLCx0BAEGAgMAACxSIEwAAWBsAAIQcAAAPAAAAHgAAAA=='),s=>s.charCodeAt(0));
+const wasm=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+const real=!!clips.length;
+if(!real)$('test').options[0].textContent='Example gauges';
+if(!real)clips.push({peak:6000,high:7100,duration:10000,air:[[0,20]],coolant:[[0,93]],volts:[[0,13.8]],rpm:Array.from({length:201},(_,i)=>[50*i,Math.round(i<=120?3100+4000*i/120:7100-35*(i-120))])});
+$('source').textContent=real?'Private Easimap replay':'Synthetic demonstration';
+clips.forEach((c,i)=>$('clip').add(new Option('Run '+(i+1)+'  /  '+c.high.toLocaleString('en-GB')+' rpm',i)));
+for(let i=0;i<15;i++)$('strip').append(document.createElement('i'));
+const bars=[...$('strip').children];
+let c,pos,playing=false,restart=true,fix=true,force=false,lost=-1,prev=performance.now(),mode=2;
+const latest=(a,t)=>a.findLast(e=>e[0]<=t);
+const fmt=n=>n.toLocaleString('en-GB');
+function select(){
+ c=clips[+$('clip').value];pos=c.peak;lost=-1;playing=false;restart=true;
+ $('seek').max=c.duration;
+ const gaps=c.rpm.filter(([t],i)=>i&&t-c.rpm[i-1][0]>=100).length;
+ $('explain').textContent=(real?'Native RPM events':'Generated RPM samples')+' · '+c.rpm.length+' including any preceding value · '+gaps+' gaps of at least 100 ms. '+(real?'Gaps in a change log do not establish a CAN fault.':'');
+}
+function panel(id,layout,rpm,hz){
+ const g=$(id).getContext('2d'),test=$('test').value,missing=test==='lost';
+ g.setTransform(2,0,0,2,0,0);
+ g.fillStyle='#000';g.fillRect(0,0,320,240);
+ const mint='#83e9bb',white='#fff',grey='#abbbb6';
+ function text(s,x,y,size,col=white,max=310,align='center'){
+  g.font='900 '+size+'px Arial';g.textAlign=align;g.fillStyle=col;g.fillText(s,x,y,max)
+ }
+ const k=wasm.colour(rpm||0),rc='rgb('+[(k>>11)*255/31,(k>>5&63)*255/63,(k&31)*255/31].join(',')+')';
+ if(test==='hot'){
+  g.fillStyle='#aa0000';g.fillRect(0,0,320,240);text('HOT',160,106,98);
+  text('112°C',160,173,52);text('STOP SAFELY',160,220,22);return;
+ }
+ text('SEVEN',10,22,18,mint,80,'left');text(missing?'ECU LOST':layout?'ROAD':'ENGINE',160,21,14,missing?'#ffac4a':white);
+ text(hz?hz.toFixed(1)+' Hz':'— Hz',310,21,14,hz>=18?mint:hz>=15?'#ffdf55':'#ffad46',76,'right');
+ g.fillStyle='#43534d';g.fillRect(9,30,302,1);
+ text(layout?(layout==2?(test==='digits'?'128':'68'):'—'):(rpm?fmt(rpm):'—'),160,114,layout?98:90,layout?white:rc,298);
+ text(layout?(layout==2?'MPH':'NO FIX'):'RPM',160,143,19,grey);
+ if(layout)text((rpm?fmt(rpm):'—')+' RPM',310,143,15,rc,105,'right');
+ g.fillStyle=white;g.fillRect(9,155,302,2);
+ for(const x of [106,213])g.fillRect(x,166,1,66);
+ for(const [i,[name,key,suffix]] of [['COOLANT','coolant','°C'],['INTAKE','air','°C'],['SUPPLY','volts',' V']].entries()){
+  const n=missing?undefined:i===0&&test==='high'?107:latest(c[key],pos)?.[1],x=53+107*i;
+  text(name,x,181,14,grey);
+  text(n===undefined?'—':(i==2?n.toFixed(1):Math.round(n))+suffix,x,220,31,i==0&&n>=105?'#ffab42':white,93);
+ }
+}
+function graph(){
+ const g=$('trace').getContext('2d'),x=t=>920*t/c.duration,y=v=>83-v/95;
+ g.clearRect(0,0,920,85);
+ for(let v of [5000,7000]){g.fillStyle='#394c45';g.fillRect(0,y(v),920,1)}
+ g.strokeStyle='#a8ebcd';g.lineWidth=2;g.beginPath();let last=-10000;
+ for(const [t,v] of c.rpm){if(t-last>=100)g.moveTo(x(t),y(v));else g.lineTo(x(t),y(v));last=t}
+ g.stroke();g.fillStyle='#fff';g.fillRect(x(pos),0,2,85)
+}
+function paint(now){
+ const row=latest(c.rpm,pos),ok=row&&pos-row[0]<100&&row[0]>=0&&now>=lost&&$('test').value!=='lost';
+ const rpm=ok?row[1]:0;
+ const recent=c.rpm.filter(([t])=>t<=pos&&t>=pos-2000);
+ const hz=ok&&recent.length>1?(recent.length-1)*1000/(row[0]-recent[0][0]):0;
+ wasm.cue(0,0,0,0);
+ // Reapply in order on seeks so hysteresis does not depend on playback speed.
+ let lit=0;
+ if(ok&&!['hot','high'].includes($('test').value)){for(const [t,v] of c.rpm)if(t>=0&&t<=pos)lit=wasm.cue(t,t,v,1)}
+ bars.forEach((b,i)=>b.style.background=i>=lit?'':i<7?'#5cf693':i<11?'#ffc246':'#ff4245');
+ panel('auto',mode,rpm,hz);panel('engine',0,rpm,hz);graph();
+ $('mode').textContent=$('test').value!=='normal'?'Simulated display check':mode==2?'Road · GPS example':mode==1?'Fix lost · speed blank':'Engine · RPM priority';
+ $('seek').value=pos;$('play').textContent=playing?'Pause':restart?'Replay':'Play';
+ $('metric').textContent=(pos/1000).toFixed(2)+' s   /   '+(ok?fmt(rpm)+' rpm':'RPM unavailable')+'   /   '+lit+' of 15';
+}
+$('clip').onchange=select;
+$('seek').oninput=()=>{playing=false;pos=+$('seek').value;restart=pos>=c.duration};
+$('peak').onclick=select;
+$('play').onclick=()=>{if(restart)pos=0;restart=false;playing=!playing};
+$('gps').onclick=()=>{$('gps').setAttribute('aria-pressed',fix=!fix)};
+$('force').onclick=()=>{$('force').setAttribute('aria-pressed',force=!force)};
+$('loss').onclick=()=>{lost=performance.now()+1000};
+let down=false,powered=true,gap=0,start,phase,ready=false,serial=0;
+function session(now,event=0){
+ const flags=powered?103:0;
+ const next=wasm.step(now,flags,down,event);
+ if(next!==phase){phase=next;start=now;serial=0}
+ if(phase===5&&now-start>150){session(now,6);return}
+ if(phase===4&&now>=gap&&now-start>=serial*50){
+  serial=Math.floor((now-start)/50)+1;
+  wasm.accept(wasm.token(),serial,now);
+ }
+ ready=wasm.ready();
+ $('status').textContent=phase===3&&ready?'READY':phase===4&&!wasm.visible()?'DATA PAUSED':['OFF','SETTLING','LISTEN ONLY','OBSERVING','REPLAY · 950 RPM','CLOSING','PARKED','STOPPED'][phase];
+ $('hold').textContent=wasm.holding()>=2000?'Release to start':wasm.holding()? (wasm.holding()/1000).toFixed(1)+' s':'Hold Start';
+ $('note').textContent=['Switch on for passive startup.','Checking simulated power.','Passive observation.','A held button at power-up cannot start a session.',wasm.visible()?'Simulated fresh pairs. Stop returns to passive.':'Waiting for a fresh pair in this session.','Readings revoked.','No data.','Reset for a new manual start.'][phase];
+}
+const now=()=>Math.floor(performance.now());
+$('hold').onpointerdown=e=>{e.preventDefault();$('hold').setPointerCapture(e.pointerId);down=true};
+$('hold').onpointerup=()=>{down=false};
+$('hold').onkeydown=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();down=true}};
+$('hold').onkeyup=()=>down=false;
+function cancel(){if(down){down=false;session(now(),1)}}
+$('hold').onpointercancel=cancel;window.onblur=cancel;
+$('stop').onclick=()=>{down=false;session(now(),5)};
+$('reset').onclick=()=>{down=false;gap=0;session(now(),1)};
+$('power').onclick=()=>{powered=!powered;down=false;session(now(),1);$('power').textContent=powered?'Power off':'Power on'};
+$('gap').onclick=()=>{if(phase===4)gap=now()+2000};
+let rendered='';
+function frame(t){
+ const clock=now();
+ if(playing){pos=Math.min(c.duration,pos+(t-prev)*Number($('rate').value));if(pos>=c.duration){playing=false;restart=true}}
+ prev=t;mode=wasm.layout(clock+1600,fix,force);
+ const key=[c.high,Math.floor(pos),mode,playing,restart,t<lost,$('test').value].join('/');
+ if(rendered!==key){paint(t);rendered=key}
+ session(clock);requestAnimationFrame(frame)
+}
+select();wasm.layout(0,1,0);requestAnimationFrame(frame);
+</script></html>
