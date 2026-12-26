@@ -1,14 +1,15 @@
 #include "controls.hpp"
-#include "shift.hpp"
+#include "revs.hpp"
 #include "../R32/instruments.hpp"
 static seven_next::Layout view;
 static seven_next::Standalone state;
-static trial::Cue strip;
-// Proposed 15-pixel ramp for recorded data only. No LED driver is linked.
-constexpr trial::Ramp ramp{5000,7000,7300,15,30};
+static seven_next::Revs strip;
 extern "C" {
+unsigned digits(unsigned rpm){return seven_next::digits(rpm);}
+unsigned rateHz(){return strip.rate;}
+unsigned dim(unsigned now){return strip.dim(now);}
 unsigned cue(unsigned now,unsigned at,unsigned rpm,unsigned ok){
-    return strip.update(ramp,now,at,rpm,ok?15:0);
+    return strip.update(now,at,rpm,ok!=0);
 }
 unsigned layout(unsigned now,unsigned valid,unsigned force){
     return view.update(now,valid,force);
