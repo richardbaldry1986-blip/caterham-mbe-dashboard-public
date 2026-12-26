@@ -23,3 +23,9 @@ The signed candidate passed offline checks for sensor loss and recovery, dimming
 R31 adds automatic brightness and paired RPM to the driving display. DLight readings fit between completed requests. Missing sensor data selects 60% brightness and warnings restore full brightness. The parked simulator exercises the driving display and 15-pixel stick together with CAN off. Live shift lights remain disabled until independent RPM freshness and visible response measurements pass.
 
 Offline sensor, display, logger and signed transfer checks passed. Wireless installation and passive startup passed. With CAN off, the backlight setting rose from 20% to 100% and returned to 20%. The operator confirmed the dashboard bar tracked the physical stick and the LEDs went dark on release. These were simulated engine readings. R18 remains the vehicle rollback.
+
+## Accessory power
+
+The installation target is one regulated source with two protected 5 V outputs. One feeds the ToughC5 with DLight on A and isolated CAN on B. The other feeds the U151 and stick. Port C provides data and ground through the [U151 input](https://docs.m5stack.com/en/unit/typec2grove), which leaves the supply pin disconnected. Keep the wired GPS disconnected.
+
+Direct stick power from Port C remains unqualified. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
