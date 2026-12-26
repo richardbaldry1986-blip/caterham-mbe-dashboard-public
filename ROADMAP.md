@@ -11,3 +11,9 @@ Keep R18 available for vehicle rollback. R29 replaces the missed startup gesture
 | More channels | Require verified scaling and attribution before presenting further values as live. Retain the 20 Hz polling ceiling. |
 
 Reviewers can help by tracing when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
+
+## R30 indoor candidate
+
+The dashboard now has a CAN-off test page for DLight automatic brightness and a simulated 30-pixel shift ramp. The preview runs on screen without a strip. Physical output requires a deliberate hold, separate protected power, compatible signal levels and no wired GPS on Port C. Port B stays dedicated to CAN.
+
+The signed candidate passed offline checks for sensor loss and recovery, dimming, timing, release blanking and simulated output faults. Hardware checks are pending. Live RPM cues remain disabled. The source snapshot here covers R29.
