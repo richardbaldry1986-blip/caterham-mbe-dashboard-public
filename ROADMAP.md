@@ -26,6 +26,6 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 
 ## Accessory power
 
-The installation target is one regulated source with two protected 5 V outputs. One feeds the ToughC5 with DLight on A and isolated CAN on B. The other feeds the U151 and stick. Port C provides data and ground through the [U151 input](https://docs.m5stack.com/en/unit/typec2grove), which leaves the supply pin disconnected. Keep the wired GPS disconnected.
+The installation target is one regulated source with two protected 5 V outputs. USB-A feeds the ToughC5 with DLight on A and isolated CAN on B. USB-C feeds the U151 and stick. Port C provides data and ground through the [U151 input](https://docs.m5stack.com/en/unit/typec2grove), which leaves the supply pin disconnected. Keep the wired GPS disconnected.
 
-Direct stick power from Port C remains unqualified. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
+We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
