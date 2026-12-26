@@ -28,3 +28,7 @@ The ECU stays locked. The dashboard starts listen-only. Active diagnostics requi
 Download [the self-contained track demo](Offline/Track-Demo.html) and open it locally. Pick one of two generated layouts sharing a fictional paddock. Confirm the matching layout to replay simulated recording, laps, distance-based delta and session peaks. The [portable model](Offline/track.cpp) has no device transport. Commands remain in memory. Recording status, GPS fixes and engine channels are simulated. No live timing or app integration is claimed.
 
 A separate indoor laptop check confirmed Mini S start, reconnect with recording enabled, stop and restoration of the original settings. The receiver reported paused while awaiting a GPS fix even though the status query showed enabled. A dashboard should distinguish armed, paused and recording. Direct Tough control and phone import remain unverified.
+
+### Direct recording control experiment
+
+A separate C5 link includes a CAN-off workshop [panel](Offline/record_panel.hpp) and [recording controller](Offline/recorder.hpp). The public snapshot includes the portable [protocol checks](Offline/record_check.cpp) and [mock touchscreen and Bluetooth adapter checks](Offline/panel_check.cpp). These run offline with synthetic inputs. The adapter needs the private build overlay and C5 libraries for integration. No public firmware package is provided. Both host checks passed. Actual Tough recording control, GPS capture and phone import remain pending.
