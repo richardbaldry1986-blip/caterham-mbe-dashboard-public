@@ -32,8 +32,8 @@ We ruled out direct stick power from Port C for this build. The Tough rail readi
 
 ## R32 instrument candidate
 
-Coolant alternates with COLD or WARMING below 80 캜. Amber numerals start at 105 캜. Above or at 110 캜 for more than five continuous seconds a pulsing red HOT alert takes over the driving screen. It clears below 107 캜 on fresh evidence. Low and high ECU supply warnings use sustained measurements and ignore startup. These are project settings. They do not establish engine operating limits.
+Coolant alternates with COLD or WARMING below 80 째C. Amber numerals start at 105 째C. Above or at 110 째C for more than five continuous seconds a pulsing red HOT alert takes over the driving screen. It clears below 107 째C on fresh evidence. Low and high ECU supply warnings use sustained measurements and ignore startup. These are project settings. They do not establish engine operating limits.
 
 The planned three-minute stationary session keeps the first two minutes for RPM timing. Eligible later slots substitute an intake and ECU supply read at most once per second. It cannot extend the age of the RPM, coolant or throttle readings. This preserves the 20 Hz ceiling and one outstanding request. Physical shift lights remain disabled. Fan reporting awaits a verified source.
 
-An ideal offline schedule exercised 3,580 exchanges including 55 substitutions. Typed reply checks, gauge timing, missing data and recovery, logger tests and signed loopback passed. R32 has no vehicle or installation result yet.
+An ideal offline schedule exercised 3,580 exchanges including 55 substitutions. Typed reply checks, gauge timing, missing data and recovery, logger tests and signed loopback passed. The R32 signed wireless installation was accepted. Eight passive USB checks and the on-screen listen-only indication passed. Vehicle validation remains open.
