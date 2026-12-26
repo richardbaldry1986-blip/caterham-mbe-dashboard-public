@@ -7,13 +7,13 @@ Keep R18 available for vehicle rollback. R29 replaces the missed startup gesture
 | Live integration | Verify acquisition, timing and physical display recovery under concurrent RaceBox reception on the connected build. |
 | Recording | Verify a fresh combined save after an orderly session and compare its parked download with the recorded data. |
 | GPS | Validate speed and reconnection outdoors before deciding whether the wired GPS can be retired. |
-| Accessories | Check DLight and shift lights indoors. Preserve CAN on Port B and resolve the shared GPIO12 conflict before connecting accessories. Running RPM freshness needs separate evidence. |
+| Accessories | Indoor DLight and simulated stick checks passed. Preserve CAN on Port B and resolve the shared GPIO12 conflict before connecting accessories. Running RPM freshness needs separate evidence. |
 | More channels | Require verified scaling and attribution before presenting further values as live. Retain the 20 Hz polling ceiling. |
 
 Reviewers can help by tracing when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
 
-## R30 indoor candidate
+## R30 indoor results
 
 The dashboard now has a CAN-off test page for DLight automatic brightness and a simulated 15-pixel shift ramp for the Grove RGB LED Stick (WS2813 Mini). The preview runs on screen without the stick connected. Physical output requires a deliberate hold, separate protected power, compatible signal levels and no wired GPS on Port C. Port B stays dedicated to CAN.
 
-The signed candidate passed offline checks for sensor loss and recovery, dimming, timing, release blanking and simulated output faults. Hardware checks are pending. Live RPM cues remain disabled. The source snapshot here covers R29.
+The signed candidate passed offline checks for sensor loss and recovery, dimming, timing, release blanking and simulated output faults. The signed wireless installation and passive startup passed. With CAN off, DLight responded from darkness to over 1,000 lux. The backlight setting rose from 20% to 100% and returned to 20%. All 15 LEDs lit in green, amber and red order and went dark on release. The stick used a separately powered U151 on Port C with the wired GPS disconnected. Live RPM cues remain disabled. The source snapshot here covers R29.
