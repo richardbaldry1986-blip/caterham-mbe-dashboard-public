@@ -3,7 +3,11 @@ R29 engineering review • 24 December 2026
 
 The ToughC5 shows coolant temperature, throttle voltage and live polling rate. The design connects an isolated CAN interface to a locked MBE ECU and integrates a RaceBox Mini S over Bluetooth. Parked Wi-Fi handles log downloads and signed updates.
 
-**Evidence boundary**  R18 completed the stationary vehicle trial. R29 is the installed indoor build. See RESULTS.md for the measured outcomes and ROADMAP.md for open work.
+**Evidence boundary**  R18 completed the stationary vehicle trial. R31 is installed. R32 is an offline candidate. See RESULTS.md for the measured outcomes and ROADMAP.md for open work.
+
+## R32 instrument preview
+
+The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hpp) are selected source excerpts from the signed offline candidate. They use the R32 display interface. The earlier R29 snapshot and download remain separate. [Testing and limitations](ROADMAP.md#r32-instrument-candidate).
 
 ## Reading the code
 1. Start at R9/display/tough_compile.cpp. R9_LIVE and CONNECTED_DASH select the current integration. The two reader_*.inc files show the assembled R29 application logic. Older R8r headers supply shared controller and timing code.

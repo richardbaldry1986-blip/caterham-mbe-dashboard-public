@@ -29,3 +29,11 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 The installation target is one regulated source with two protected 5 V outputs. USB-A feeds the ToughC5 with DLight on A and isolated CAN on B. USB-C feeds the U151 and stick. Port C provides data and ground through the [U151 input](https://docs.m5stack.com/en/unit/typec2grove), which leaves the supply pin disconnected. Keep the wired GPS disconnected.
 
 We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheetâ€™s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
+
+## R32 instrument candidate
+
+Coolant alternates with COLD or WARMING below 80 °C. Amber numerals start at 105 °C. Above or at 110 °C for more than five continuous seconds a pulsing red HOT alert takes over the driving screen. It clears below 107 °C on fresh evidence. Low and high ECU supply warnings use sustained measurements and ignore startup. These are project settings. They do not establish engine operating limits.
+
+The planned three-minute stationary session keeps the first two minutes for RPM timing. Eligible later slots substitute an intake and ECU supply read at most once per second. It cannot extend the age of the RPM, coolant or throttle readings. This preserves the 20 Hz ceiling and one outstanding request. Physical shift lights remain disabled. Fan reporting awaits a verified source.
+
+An ideal offline schedule exercised 3,580 exchanges including 55 substitutions. Typed reply checks, gauge timing, missing data and recovery, logger tests and signed loopback passed. R32 has no vehicle or installation result yet.
