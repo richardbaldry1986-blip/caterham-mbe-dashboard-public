@@ -50,3 +50,9 @@ The candidate selects Stop once after a two-second hold. Offline tests covered r
 ## R34 indoor result
 
 The signed wireless update passed eight passive startup checks. With CAN off, the Mini S accepted Start, remained enabled across reconnection and returned to idle after one two-second Stop hold. Both commands were acknowledged. The dashboard counted 1,767 packets with zero rejects. A separate read-only check confirmed idle and unchanged recording settings. This verifies indoor control only. GPS recording and vehicle performance remain untested on this revision.
+
+## R35 offline work
+
+The next candidate supports a saved-network trial initiated by a trusted USB laptop, with one confirmation on the new display. Offline checks covered image selection, pairing, signed transfers and rollback requests. The transition from the installed build still uses its previous installer. Hardware validation is pending.
+
+A separate 320 by 240 track display study explores pit selection, driving views, lap timing, warning priority and a large RPM view without GPS. The study uses simulated data.
