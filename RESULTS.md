@@ -76,3 +76,7 @@ The assisted wireless installer received the staging reply but missed the final 
 ## Offline driving layouts
 
 A laptop simulation now covers Road, Track and a larger RPM view without a GPS receiver. Browser checks passed for a proposed two-button touch lock, simulated rain taps, GPS loss and recovery, critical heat and shift cues. Lap times and readings are synthetic. No physical buttons or vehicle were used. R36 remains unchanged.
+
+## Driver-initiated track rehearsal
+
+The laptop simulator now runs from Road through layout selection, simulated recording, session results and return to the pits. Arrival alone never switches mode. Offline browser checks covered manual selection, an untimed session, touch locking, interrupted laps, stop confirmation and cancellation. Only valid completed laps count towards the best time. These are scripted examples with no connected hardware or live timing. The installed firmware is unchanged.
