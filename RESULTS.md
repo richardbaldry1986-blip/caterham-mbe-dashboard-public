@@ -45,4 +45,8 @@ The dashboard enabled the recorder and confirmed it remained enabled after Bluet
 
 ## R34 offline recorder checks
 
-The candidate selects Stop once after a two-second hold. Offline tests covered reconnection, early release, a continued hold, delayed processing and missing replies. The dashboard checks the recorder state after Stop. Physical verification remains pending.
+The candidate selects Stop once after a two-second hold. Offline tests covered reconnection, early release, a continued hold, delayed processing and missing replies. The dashboard checks the recorder state after Stop. Physical results follow below.
+
+## R34 indoor result
+
+The signed wireless update passed eight passive startup checks. With CAN off, the Mini S accepted Start, remained enabled across reconnection and returned to idle after one two-second Stop hold. Both commands were acknowledged. The dashboard counted 1,767 packets with zero rejects. A separate read-only check confirmed idle and unchanged recording settings. This verifies indoor control only. GPS recording and vehicle performance remain untested on this revision.
