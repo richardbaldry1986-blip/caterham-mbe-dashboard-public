@@ -53,6 +53,14 @@ The signed wireless update passed eight passive startup checks. With CAN off, th
 
 ## R35 offline work
 
-The next candidate supports a saved-network trial initiated by a trusted USB laptop, with one confirmation on the new display. Offline checks covered image selection, pairing, signed transfers and rollback requests. The transition from the installed build still uses its previous installer. Hardware validation is pending.
+R35 supports a saved-network trial initiated by a trusted USB laptop, with one confirmation on the new display. Offline checks covered image selection, pairing, signed transfers and rollback requests. The first assisted transfer to a newer release remains untested on hardware.
 
 A separate 320 by 240 track display study explores pit selection, driving views, lap timing, warning priority and a large RPM view without GPS. The study uses simulated data.
+
+## R35 installation
+
+The signed wireless installation used the previous installer. After trial confirmation, the dashboard reported a valid image, a ready display buffer and eight consecutive quiet passive checks. No vehicle session was run.
+
+## Hold feedback preview
+
+The next offline candidate adds visible progress during touchscreen holds. Simulated recorder checks covered touch detection, progress, cancellation and release. Hardware verification remains pending.
