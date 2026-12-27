@@ -84,3 +84,7 @@ The laptop simulator now runs from Road through layout selection, simulated reco
 ## Radiator fan indicator study
 
 The white fan symbol passed offline checks in three simulated layouts. A separate comparison of two distinct recording histories matched all 22,453 labelled samples of a fan relay command, including one on/off cycle. This verifies interpretation of the recorded command only. Physical fan operation and live dashboard acquisition remain unverified. The simulator uses an illustrative temperature cycle. Installed firmware is unchanged.
+
+## Track timing and camera cue rehearsal
+
+Offline browser checks passed for the shorter two-button journey, five track views, five-second lap comparison and a countdown that leaves recording active at zero. A one-second visual marker showed a simulated recording offset at normal playback speed. Camera visibility and synchronisation with real data remain untested. No hardware or firmware changes.
