@@ -33,4 +33,8 @@ RPM delivery averaged 16.61 Hz in the first two minutes before auxiliary polling
 
 ## R33 offline checks
 
-A new dashboard candidate passed offline checks for automatic GPS and RPM layout changes, estimated throttle, parked recording controls and simulated shift cues. The firmware and logger agreed on all 3,094 polling decisions when replaying the previous run's exchange costs and delays. This comparison does not establish an in-car rate. Installation and hardware checks are pending. The published review source remains a historical snapshot.
+The dashboard passed offline checks for automatic GPS and RPM layout changes, estimated throttle, parked recording controls and simulated shift cues. The firmware and logger agreed on all 3,094 polling decisions when replaying the previous run's exchange costs and delays. This comparison does not establish an in-car rate. The published review source remains a historical snapshot.
+
+## R33 indoor installation
+
+The wireless installer received the staging acknowledgement only. After a USB restart, the dashboard reported a valid R33 image and eight consecutive quiet passive observations. Vehicle performance remains unverified on this revision.
