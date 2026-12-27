@@ -24,3 +24,9 @@ A single tap on the visible Wi-Fi control entered the CAN-off workshop. The devi
 
 ## R29 • offline checks
 Simulated touch and controller states exercised 512 eligibility combinations, pre-held touch, dragging, queued USB, late CAN activity and retirement failures. These checks do not establish live ECU performance.
+
+## R32 stationary dashboard check
+
+The three-minute profile completed with 3,094 matched replies from 3,094 attempts. These included 56 intake and supply replies. The operator reported normal vehicle and display behaviour. The controller retired and verified listen-only before 18 subsequent passive events. The first matched the earlier passive pattern.
+
+RPM delivery averaged 16.61 Hz in the first two minutes before auxiliary polling. The longest gap in that phase was 105.4 ms. Live shift lights remain disabled pending timing validation.
