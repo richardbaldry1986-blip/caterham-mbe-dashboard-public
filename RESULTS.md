@@ -30,3 +30,7 @@ Simulated touch and controller states exercised 512 eligibility combinations, pr
 The three-minute profile completed with 3,094 matched replies from 3,094 attempts. These included 56 intake and supply replies. The operator reported normal vehicle and display behaviour. The controller retired and verified listen-only before 18 subsequent passive events. The first matched the earlier passive pattern.
 
 RPM delivery averaged 16.61 Hz in the first two minutes before auxiliary polling. The longest gap in that phase was 105.4 ms. Live shift lights remain disabled pending timing validation.
+
+## R33 offline checks
+
+A new dashboard candidate passed offline checks for automatic GPS and RPM layout changes, estimated throttle, parked recording controls and simulated shift cues. The firmware and logger agreed on all 3,094 polling decisions when replaying the previous run's exchange costs and delays. This comparison does not establish an in-car rate. Installation and hardware checks are pending. The published review source remains a historical snapshot.
