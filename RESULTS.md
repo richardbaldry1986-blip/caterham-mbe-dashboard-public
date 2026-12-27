@@ -68,3 +68,7 @@ The next offline candidate adds visible progress during touchscreen holds. Simul
 ## R36 offline display checks
 
 The signed candidate combines touchscreen hold feedback with steadier whole-mph digits in both GPS views. Regular speed decisions are capped at 10 Hz with a 0.7 mph threshold. Raw GPS data remains unchanged. A simulated 25 Hz cruise trace produced zero digit changes instead of 181 in ten seconds. During simulated acceleration at 10 mph/s the maximum difference from the latest input was 1.2 mph. Loss of fix cleared the digits and recovery restored them. Hardware verification is pending.
+
+## R36 indoor installation
+
+The assisted wireless installer received the staging reply but missed the final acknowledgement. USB independently confirmed a retained valid image beyond the trial window, a ready display and ten quiet passive observations. No repeat transfer or vehicle session was needed for this check. Speed smoothing in motion remains unverified.
