@@ -42,3 +42,7 @@ The wireless installer received the staging acknowledgement only. After a USB re
 ## R33 indoor recorder check
 
 The dashboard enabled the recorder and confirmed it remained enabled after Bluetooth reconnection. The stream ran at about 25 Hz with zero rejects in 7,021 packets. There was no GPS fix. The touchscreen Stop attempt left the recorder enabled. A separate laptop client stopped it and verified idle with unchanged settings. Dashboard Stop remains unresolved.
+
+## R34 offline recorder checks
+
+The candidate selects Stop once after a two-second hold. Offline tests covered reconnection, early release, a continued hold, delayed processing and missing replies. The dashboard checks the recorder state after Stop. Physical verification remains pending.
