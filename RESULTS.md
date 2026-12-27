@@ -38,3 +38,7 @@ The dashboard passed offline checks for automatic GPS and RPM layout changes, es
 ## R33 indoor installation
 
 The wireless installer received the staging acknowledgement only. After a USB restart, the dashboard reported a valid R33 image and eight consecutive quiet passive observations. Vehicle performance remains unverified on this revision.
+
+## R33 indoor recorder check
+
+The dashboard enabled the recorder and confirmed it remained enabled after Bluetooth reconnection. The stream ran at about 25 Hz with zero rejects in 7,021 packets. There was no GPS fix. The touchscreen Stop attempt left the recorder enabled. A separate laptop client stopped it and verified idle with unchanged settings. Dashboard Stop remains unresolved.
