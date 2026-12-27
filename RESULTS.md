@@ -80,3 +80,7 @@ A laptop simulation now covers Road, Track and a larger RPM view without a GPS r
 ## Driver-initiated track rehearsal
 
 The laptop simulator now runs from Road through layout selection, simulated recording, session results and return to the pits. Arrival alone never switches mode. Offline browser checks covered manual selection, an untimed session, touch locking, interrupted laps, stop confirmation and cancellation. Only valid completed laps count towards the best time. These are scripted examples with no connected hardware or live timing. The installed firmware is unchanged.
+
+## Radiator fan indicator study
+
+The white fan symbol passed offline checks in three simulated layouts. A separate comparison of two distinct recording histories matched all 22,453 labelled samples of a fan relay command, including one on/off cycle. This verifies interpretation of the recorded command only. Physical fan operation and live dashboard acquisition remain unverified. The simulator uses an illustrative temperature cycle. Installed firmware is unchanged.
