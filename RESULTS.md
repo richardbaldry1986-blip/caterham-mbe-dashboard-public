@@ -72,3 +72,7 @@ The signed candidate combines touchscreen hold feedback with steadier whole-mph 
 ## R36 indoor installation
 
 The assisted wireless installer received the staging reply but missed the final acknowledgement. USB independently confirmed a retained valid image beyond the trial window, a ready display and ten quiet passive observations. No repeat transfer or vehicle session was needed for this check. Speed smoothing in motion remains unverified.
+
+## Offline driving layouts
+
+A laptop simulation now covers Road, Track and a larger RPM view without a GPS receiver. Browser checks passed for a proposed two-button touch lock, simulated rain taps, GPS loss and recovery, critical heat and shift cues. Lap times and readings are synthetic. No physical buttons or vehicle were used. R36 remains unchanged.
