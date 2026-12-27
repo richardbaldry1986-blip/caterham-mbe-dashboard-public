@@ -6,8 +6,8 @@ Keep R18 available for vehicle rollback. R29 replaces the missed startup gesture
 |---|---|
 | Live integration | Verify acquisition, timing and physical display recovery under concurrent RaceBox reception on the connected build. |
 | Recording | Verify a fresh combined save after an orderly session and compare its parked download with the recorded data. |
-| GPS | Validate speed and reconnection outdoors before deciding whether the wired GPS can be retired. |
-| Accessories | Indoor DLight and simulated stick checks passed. Preserve CAN on Port B and resolve the shared GPIO12 conflict before connecting accessories. Running RPM freshness needs separate evidence. |
+| GPS | Use the optional RaceBox Mini S for GPS and the engine view without a fix. The wired receiver is shelved. Validate speed and reconnection separately. |
+| Accessories | Indoor DLight and simulated stick checks passed. Keep CAN on Port B and reserve Port C for the separately powered stick. Running RPM freshness needs separate evidence. |
 | More channels | Require verified scaling and attribution before presenting further values as live. Retain the 20 Hz polling ceiling. |
 
 Reviewers can help by tracing when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
