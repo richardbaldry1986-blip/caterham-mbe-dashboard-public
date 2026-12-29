@@ -1,5 +1,32 @@
 # What has been demonstrated
 
+## R39 installation and offline results
+
+The installer received both staging and approval acknowledgements. After restart the dashboard reported a valid image, a working display buffer and Wi-Fi off. Ten consecutive passive reports confirmed no received frames or start offers. The dashboard also stored and verified its quiet startup check. Each session still requires a manual start.
+
+R39 removed the idle restriction on intake temperature and ECU supply. The reader can use a spare slot once per second after a fresh nonzero RPM reply. A three-hour simulation delivered 216,000 engine replies and 10,800 auxiliary replies. A separate simulation using earlier exchange timings and added scheduling delay produced a maximum gap of 56.7 ms between engine replies. R39 awaits a stationary vehicle check.
+
+## R38 standalone observation
+
+The dashboard ran without a laptop. The display followed throttle changes above 2,500 RPM and back to idle. The rate label showed 19.9 to 20.0 Hz in sampled frames. These observations cannot establish the timing of every transaction. The previous idle restriction caused intake and supply values to disappear. Manual Stop cleared the readings and returned the display to listen-only.
+
+A later save attempt failed, so there is no verified trip export for this run. The storage failure and a separate sequence of USB resets during maintenance remain unexplained.
+
+## R37 stationary measurements
+
+The reader scheduled a combined RPM, coolant and throttle request every 50 ms. It placed slower reads between those requests. The three-minute stationary log recorded the following results.
+
+| Measurement | Result |
+| --- | ---: |
+| Matched engine replies | 3,600 |
+| Additional intake and supply replies | 170 |
+| Engine reply rate | 20.0 Hz |
+| Gap between engine replies, 95th percentile | 50.36 ms |
+| Longest gap | 51.01 ms |
+| Interrupted polls | 0 |
+
+The dashboard returned to listen-only. A brief red display flash was reported. The log cannot establish its cause. Reply timing does not measure the ECU's internal refresh rate or the latency of physical lights.
+
 ## R18 • stationary vehicle baseline
 The dashboard achieved 60 seconds of continuous live data (M3) and completed the timed 15-minute profile (M5). The first uninterrupted span lasted 847.24 seconds. The full result includes a recovered interruption.
 
@@ -41,7 +68,7 @@ The wireless installer received the staging acknowledgement only. After a USB re
 
 ## R33 indoor recorder check
 
-The dashboard enabled the recorder and confirmed it remained enabled after Bluetooth reconnection. The stream ran at about 25 Hz with zero rejects in 7,021 packets. There was no GPS fix. The touchscreen Stop attempt left the recorder enabled. A separate laptop client stopped it and verified idle with unchanged settings. Dashboard Stop remains unresolved.
+The dashboard enabled the recorder and confirmed it remained enabled after Bluetooth reconnection. The stream ran at about 25 Hz with zero rejects in 7,021 packets. There was no GPS fix. The touchscreen Stop attempt left the recorder enabled. A separate laptop client stopped it and verified idle with unchanged settings. The R34 check below resolved the indoor Stop issue.
 
 ## R34 offline recorder checks
 
@@ -53,7 +80,7 @@ The signed wireless update passed eight passive startup checks. With CAN off, th
 
 ## R35 offline work
 
-R35 supports a saved-network trial initiated by a trusted USB laptop, with one confirmation on the new display. Offline checks covered image selection, pairing, signed transfers and rollback requests. The first assisted transfer to a newer release remains untested on hardware.
+R35 supports a saved-network trial initiated by a trusted USB laptop, with one confirmation on the new display. Offline checks covered image selection, pairing, signed transfers and rollback requests. The first assisted transfer followed with R36.
 
 A separate 320 by 240 track display study explores pit selection, driving views, lap timing, warning priority and a large RPM view without GPS. The study uses simulated data.
 
