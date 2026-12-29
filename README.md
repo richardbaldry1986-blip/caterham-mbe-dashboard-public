@@ -1,17 +1,20 @@
 # Caterham MBE dashboard
-**R39 installed · 29 December 2026** The dashboard starts in listen-only mode. It can run without a laptop after a deliberate touchscreen start. The next stationary check will cover intake temperature and ECU supply voltage as engine speed changes.
+**R46 installed · 29 December 2026** The signed Wi-Fi update passed the retained-image and quiet startup checks. The dashboard starts in listen-only mode. Once the owner enables AUTO for the installed image, the dashboard can start a standalone session when it recognises ECU traffic.
 
 | Milestone | Evidence |
 | --- | --- |
-| R37 | A three-minute stationary run delivered 3,600 matched engine replies at 20 Hz and 170 additional intake and supply replies. |
-| R38 | A standalone stationary run showed the display following throttle changes and returning to listen-only after a tap. |
-| R39 | The signed wireless update passed retention and passive startup checks. Vehicle results are pending. |
+| R46 | Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
+| R45 | The display woke when the ignition was switched on. |
+| R43 | Two stationary starts shared one saved trip. The reader resumed after a brief interruption. |
+| R42 | A standalone run recorded 3,035 fresh engine replies at 20 Hz. The longest gap was 50.876 ms. |
+| R40–R41 | The dashboard saved trips for Wi-Fi download. R41 recorded intake temperature, supply voltage and arbitration counts. |
+| R37–R39 | A three-minute run reached 20 Hz, followed by manual standalone operation and wider use of auxiliary reads. |
 
 [Measured results and simulations](RESULTS.md) · [Remaining checks](ROADMAP.md)
 
 The ToughC5 uses an isolated CAN interface for read-only diagnostics and receives GPS data from a RaceBox Mini S over Bluetooth. Parked Wi-Fi handles log downloads and signed updates.
 
-**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. This repository does not supply an R39 build or installer.
+**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. This repository does not supply an R46 build or installer.
 
 ## Offline driving display
 

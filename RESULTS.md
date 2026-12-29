@@ -1,10 +1,30 @@
 # What has been demonstrated
 
+## R46 installation
+
+A single paired Wi-Fi transfer upgraded R45 to R46. After the trial was accepted, the dashboard confirmed a valid boot, matching application digest, expected partition and quiet startup. That check does not establish vehicle operation or power consumption.
+
+The offline checks covered a dark restart after a successful save, startup artwork during passive qualification, earlier light sleep and restoration of the power controller settings. The display clears invalid readings immediately. In AUTO it can show an amber prompt during bus silence because key-off and cable loss can look alike. Recent GPS motion and a latched heat warning retain priority.
+
+## R45 parked observations
+
+The display woke at key-on. The measured 12 V branch drew 76 mA with the screen on, 43 mA with it black and 35 mA after five minutes. These are individual readings on R45. The wake source and average parked draw remain unknown.
+
+## R43 standalone operation
+
+Two stationary starts produced a single saved trip with 1,219 fresh engine replies. Acquisition recovered after an interruption between starts. The largest gap was about 650 ms. The final stop returned to listen-only. Temperature steps at zero RPM prompted a change to hide stopped coolant readings while preserving genuine heat warnings.
+
+## R40 to R42 standalone results
+
+R40 saved a trip that was retrieved over Wi-Fi. R41 recorded 1,917 fresh engine replies and 96 auxiliary replies in 95.85 seconds. Its saved snapshots included fresh intake and supply readings above 1,800 RPM.
+
+R42 recorded 3,035 fresh engine replies and 152 auxiliary replies in 151.75 seconds. The largest engine reply gap was 50.876 ms. The trip ended with a manual stop and passive return. The authenticated download included the summary and all 120 retained snapshots.
+
 ## R39 installation and offline results
 
-The installer received both staging and approval acknowledgements. After restart the dashboard reported a valid image, a working display buffer and Wi-Fi off. Ten consecutive passive reports confirmed no received frames or start offers. The dashboard also stored and verified its quiet startup check. Each session still requires a manual start.
+The installer received both staging and approval acknowledgements. After restart the dashboard reported a valid image, a working display buffer and Wi-Fi off. Ten consecutive passive reports confirmed no received frames or start offers. The dashboard also stored and verified its quiet startup check. R39 required a manual start.
 
-R39 removed the idle restriction on intake temperature and ECU supply. The reader can use a spare slot once per second after a fresh nonzero RPM reply. A three-hour simulation delivered 216,000 engine replies and 10,800 auxiliary replies. A separate simulation using earlier exchange timings and added scheduling delay produced a maximum gap of 56.7 ms between engine replies. R39 awaits a stationary vehicle check.
+R39 removed the idle restriction on intake temperature and ECU supply. The reader can use a spare slot once per second after a fresh nonzero RPM reply. A three-hour simulation delivered 216,000 engine replies and 10,800 auxiliary replies. A separate simulation using earlier exchange timings and added scheduling delay produced a maximum gap of 56.7 ms between engine replies. During the subsequent stationary run, uncertain transmission status stopped the reader at idle. Later releases recover when a reply can still be attributed reliably.
 
 ## R38 standalone observation
 

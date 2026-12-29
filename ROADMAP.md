@@ -1,16 +1,14 @@
 # Review priorities
 
-**R39 is installed.** The next stationary run will check the manual start, intake temperature and voltage across the former idle boundary, warning behaviour and return to listen-only. The ECU switches off with ignition while the display retains power. Missing replies cannot establish zero RPM.
+**R46 is installed.** The next milestone is permanent mounting. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
 
-A subsequent development build passed offline tests for trip storage and USB handling. With no receiver data, a full 120-sample trip uses 2,408 bytes instead of 4,808. The dashboard verifies saved data before restarting and allows a manual retry after a storage failure. The Windows tools check that the USB connection is stable before opening the port. These changes await hardware verification and are separate from installed R39.
-
-| Area | Remaining evidence |
-|---|---|
-| Live integration | Verify acquisition, timing and physical display recovery under concurrent RaceBox reception on the connected build. |
-| Recording | Verify a fresh combined save after an orderly session and compare its parked download with the recorded data. |
-| GPS | Use the optional RaceBox Mini S for GPS and the engine view without a fix. The wired receiver is shelved. Validate speed and reconnection separately. |
-| Accessories | Indoor DLight and simulated stick checks passed. Keep CAN on Port B and reserve Port C for the separately powered stick. Running RPM freshness needs separate evidence. |
-| More channels | Require verified scaling and attribution before presenting further values as live. Preserve the 20 Hz engine schedule and allow at most one outstanding transaction. |
+| Area | Remaining work |
+| --- | --- |
+| Fit and power | Check clearance, connector access, branch protection and cable support. Keep the existing instruments. |
+| Standalone operation | Observe wake, cranking, readout and shutdown in normal use. R46 parked drain remains unknown. |
+| Recording | Check trip saving and Wi-Fi retrieval in the final installation. |
+| GPS | Confirm RaceBox Mini S speed, freshness and reconnection in motion. The engine view remains available without a fix. |
+| Shift lights | Keep physical output disabled until power, timing and blanking on stale data have been checked. |
 
 Reviewers can help by tracing when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
 
