@@ -1,5 +1,13 @@
 # What has been demonstrated
 
+## R47 driver controls
+
+R47 is a signed candidate. The application uses 1,826,080 bytes. Offline simulations covered parked sleep, CAN wake, protected touch input and the change between driving and service controls. The signed package passed local verification. R46 remains on the car.
+
+With AUTO enabled for the image, the screen stays dark while parked. ECU activity brings up the artwork during passive qualification. The driver can switch between the engine and speed views. During a run, holding both buttons for 1.5 seconds toggles touch lock. While parked on a quiet bus, holding both for five seconds opens service mode. A gesture belongs to one mode and requires a release before the next action.
+
+Review identified three edge cases. An automatic save failure could leave the retry action unavailable, a held red button could delay sleep indefinitely, and a deliberate stop could display a signal-loss message. These findings came from code review, with no vehicle run on R47.
+
 ## R46 installation
 
 A single paired Wi-Fi transfer upgraded R45 to R46. After the trial was accepted, the dashboard confirmed a valid boot, matching application digest, expected partition and quiet startup. That check does not establish vehicle operation or power consumption.

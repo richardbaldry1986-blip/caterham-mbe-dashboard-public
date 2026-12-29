@@ -1,8 +1,11 @@
 # Caterham MBE dashboard
-**R46 installed · 29 December 2026** The signed Wi-Fi update passed the retained-image and quiet startup checks. The dashboard starts in listen-only mode. Once the owner enables AUTO for the installed image, the dashboard can start a standalone session when it recognises ECU traffic.
+**R47 signed candidate · R46 installed** [R47](RESULTS.md#r47-driver-controls) keeps workshop controls off the normal driving screen. Installation and physical button checks are pending.
+
+**R46 installation · 29 December 2026** The signed Wi-Fi update passed the retained-image and quiet startup checks. The dashboard starts in listen-only mode. Once the owner enables AUTO for the installed image, the dashboard can start a standalone session when it recognises ECU traffic.
 
 | Milestone | Evidence |
 | --- | --- |
+| R47 | Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
 | R46 | Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
 | R45 | The display woke when the ignition was switched on. |
 | R43 | Two stationary starts shared one saved trip. The reader resumed after a brief interruption. |

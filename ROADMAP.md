@@ -1,9 +1,10 @@
 # Review priorities
 
-**R46 is installed.** The next milestone is permanent mounting. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
+**R46 is installed.** [R47](RESULTS.md#r47-driver-controls) is a signed candidate. Resolve the save retry, parked button and stop message issues before fitting. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
 
 | Area | Remaining work |
 | --- | --- |
+| Driver controls | Confirm the button unit and check both gestures, parked wake and the USB fallback in the final assembly. |
 | Fit and power | Check clearance, connector access, branch protection and cable support. Keep the existing instruments. |
 | Standalone operation | Observe wake, cranking, readout and shutdown in normal use. R46 parked drain remains unknown. |
 | Recording | Check trip saving and Wi-Fi retrieval in the final installation. |
@@ -26,7 +27,7 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 
 ## Accessory power
 
-The installation target is one regulated source with two protected 5 V outputs. USB-A feeds the ToughC5 with DLight on A and isolated CAN on B. USB-C feeds the U151 and stick. Port C provides data and ground through the [U151 input](https://docs.m5stack.com/en/unit/typec2grove), which leaves the supply pin disconnected. Keep the wired GPS disconnected.
+From R47 the dual buttons occupy Port C exclusively. Leave the physical light strip and wired GPS disconnected. The shift preview runs on screen. The separate supply and strip references above describe earlier hardware tests.
 
 We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
 
