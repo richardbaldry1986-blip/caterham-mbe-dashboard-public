@@ -1,10 +1,34 @@
 # What has been demonstrated
 
+## R48 architecture review
+
+R48 preserves the fixed polling grid, one read at a time and automatic recovery when a reply can be attributed. A normal Stop now shows Stopped. If an automatic save fails, a fresh hold can retry it and return to standby. A stuck button no longer holds the dashboard awake indefinitely. The speed layout also stays stable when the reader resets its elapsed time on long drives.
+
+| Measurement | R47 | R48 |
+| --- | ---: | ---: |
+| Application bytes | 1,826,080 | 1,823,328 |
+| Static data and BSS bytes | 70,656 | 70,608 |
+| Project lines included by the build | 6,303 | 6,036 |
+| Four core communications headers, lines | 656 | 643 |
+
+The source count uses compiler dependencies and excludes generated assets, tooling and tests. Removing the simulator dependency while keeping shared throttle scaling accounts for 234 of the 267 lines. The simulator remains available. The [speed display](R9/workshop/mini_drive.hpp) reads a smaller snapshot and checks both packet and fix age. A host comparison measured 16 bytes per snapshot versus 200. A coolant-only change required two panel snapshots instead of 92.
+
+Over three simulated hours, the reader completed 216,000 engine reads and 10,800 intake and supply reads. A separate run using recorded exchange costs and injected scheduling delays had a longest engine reply gap of 56.704 ms. Offline checks covered stale readings, interruptions, button gestures, storage failure, trial acceptance, rollback decisions and a signed transfer over loopback. The R46 staging code accepted all 1,823,328 bytes in simulated flash. Vehicle timing, power consumption and button operation remain unmeasured on R48.
+
 ## R47 driver controls
 
 R47 is a signed candidate. The application uses 1,826,080 bytes. Offline simulations covered parked sleep, CAN wake, protected touch input and the change between driving and service controls. The signed package passed local verification. R46 remains on the car.
 
 With AUTO enabled for the image, the screen stays dark while parked. ECU activity brings up the artwork during passive qualification. The driver can switch between the engine and speed views. During a run, holding both buttons for 1.5 seconds toggles touch lock. While parked on a quiet bus, holding both for five seconds opens service mode. A gesture belongs to one mode and requires a release before the next action.
+
+The shared button handler consumes a two-button press once. The following excerpt runs after debouncing and checking the operating mode.
+
+```cpp
+if(pins==3){
+    if(mode==Context::Live && held>=1500){consumed=true;return Action::Touch;}
+    if(mode==Context::Park && quiet && held>=5000){consumed=true;return Action::Service;}
+}
+```
 
 Review identified three edge cases. An automatic save failure could leave the retry action unavailable, a held red button could delay sleep indefinitely, and a deliberate stop could display a signal-loss message. These findings came from code review, with no vehicle run on R47.
 

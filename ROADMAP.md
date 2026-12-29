@@ -1,6 +1,6 @@
 # Review priorities
 
-**R46 is installed.** [R47](RESULTS.md#r47-driver-controls) is a signed candidate. Resolve the save retry, parked button and stop message issues before fitting. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
+**R46 is installed.** [R48](RESULTS.md#r48-architecture-review) supersedes the uninstalled [R47 candidate](RESULTS.md#r47-driver-controls). It covers the save retry, parked button and stop message issues. The next step is an owner-approved upgrade directly from R46. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
 
 | Area | Remaining work |
 | --- | --- |

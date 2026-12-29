@@ -1,10 +1,11 @@
 # Caterham MBE dashboard
-**R47 signed candidate · R46 installed** [R47](RESULTS.md#r47-driver-controls) keeps workshop controls off the normal driving screen. Installation and physical button checks are pending.
+**R48 signed candidate · R46 installed** [R48](RESULTS.md#r48-architecture-review) builds on the [R47 driver controls](RESULTS.md#r47-driver-controls). The upgrade from R46 was verified offline. Neither candidate has run on the car.
 
 **R46 installation · 29 December 2026** The signed Wi-Fi update passed the retained-image and quiet startup checks. The dashboard starts in listen-only mode. Once the owner enables AUTO for the installed image, the dashboard can start a standalone session when it recognises ECU traffic.
 
 | Milestone | Evidence |
 | --- | --- |
+| R48 | A three-hour simulation sustained 20 engine replies per second. Standby, save retry and display regressions passed. |
 | R47 | Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
 | R46 | Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
 | R45 | The display woke when the ignition was switched on. |
@@ -17,7 +18,7 @@
 
 The ToughC5 uses an isolated CAN interface for read-only diagnostics and receives GPS data from a RaceBox Mini S over Bluetooth. Parked Wi-Fi handles log downloads and signed updates.
 
-**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. This repository does not supply an R46 build or installer.
+**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP and checksums still describe the original R29 snapshot. Firmware packages and installers remain private.
 
 ## Offline driving display
 
