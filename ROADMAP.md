@@ -1,12 +1,14 @@
 # Review priorities
 
-**R46 is installed.** [R48](RESULTS.md#r48-architecture-review) supersedes the uninstalled [R47 candidate](RESULTS.md#r47-driver-controls). It covers the save retry, parked button and stop message issues. The next step is an owner-approved upgrade directly from R46. The [installation result](RESULTS.md#r46-installation) covers firmware retention and quiet startup. The optional AUTO setting is specific to each installed image.
+**R48 is installed.** The [retained-image check](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. The next milestone is a secure, serviceable installation. Existing instruments remain in use.
+
+The intended AUTO sequence starts with a dark parked display. Recognised ECU activity brings up the startup artwork while the dashboard checks the traffic. Fresh readings then take over. If the ECU goes quiet, the dashboard clears readings and waits for a clean stop before saving and checking the trip. A disconnected lead can also cause silence. Faults and active warnings keep priority.
 
 | Area | Remaining work |
 | --- | --- |
-| Driver controls | Confirm the button unit and check both gestures, parked wake and the USB fallback in the final assembly. |
-| Fit and power | Check clearance, connector access, branch protection and cable support. Keep the existing instruments. |
-| Standalone operation | Observe wake, cranking, readout and shutdown in normal use. R46 parked drain remains unknown. |
+| Driver controls | Confirm the button unit. Check the 1.5-second dual hold for touch lock while live and the five-second dual hold for service while parked. USB service access was observed on the temporary assembly. |
+| Fit and power | Check enclosure clearance, connector engagement, sealing, branch protection, cable support and access for service. |
+| Standalone operation | Confirm AUTO for this image. Observe wake, cranking, live values and shutdown in normal use. Parked current remains unknown on R48. |
 | Recording | Check trip saving and Wi-Fi retrieval in the final installation. |
 | GPS | Confirm RaceBox Mini S speed, freshness and reconnection in motion. The engine view remains available without a fix. |
 | Shift lights | Keep physical output disabled until power, timing and blanking on stale data have been checked. |
@@ -15,7 +17,7 @@ Reviewers can help by tracing when retries remain unambiguous, when the display 
 
 ## R30 indoor results
 
-The dashboard now has a CAN-off test page for DLight automatic brightness and a simulated 15-pixel shift ramp for the Grove RGB LED Stick (WS2813 Mini). The preview runs on screen without the stick connected. Physical output requires a deliberate hold, separate protected power, compatible signal levels and no wired GPS on Port C. Port B stays dedicated to CAN.
+R30 introduced a CAN-off test page for DLight automatic brightness and a simulated 15-pixel shift ramp for the Grove RGB LED Stick (WS2813 Mini). The preview runs on screen without the stick connected. On that build physical output required a deliberate hold, separate protected power, compatible signal levels and no wired GPS on Port C. Port B stays dedicated to CAN.
 
 The signed candidate passed offline checks for sensor loss and recovery, dimming, timing, release blanking and simulated output faults. The signed wireless installation and passive startup passed. With CAN off, DLight responded from darkness to over 1,000 lux. The backlight setting rose from 20% to 100% and returned to 20%. All 15 LEDs lit in green, amber and red order and went dark on release. The stick used a separately powered U151 on Port C with the wired GPS disconnected. Live RPM cues remain disabled. The source snapshot here covers R29.
 
@@ -27,7 +29,7 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 
 ## Accessory power
 
-From R47 the dual buttons occupy Port C exclusively. Leave the physical light strip and wired GPS disconnected. The shift preview runs on screen. The separate supply and strip references above describe earlier hardware tests.
+R48 reserves Port C exclusively for the dual buttons introduced in the R47 design. Leave the physical light strip and wired GPS disconnected. The shift preview runs on screen. The separate supply and strip references above describe earlier hardware tests.
 
 We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
 

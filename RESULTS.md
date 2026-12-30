@@ -1,6 +1,14 @@
 # What has been demonstrated
 
+## R48 installation
+
+On 30 December 2026 the operator accepted a signed Wi-Fi upgrade directly from R46 to R48. The dashboard restarted and confirmed the intended application, valid boot state, expected partition layout and quiet startup. The operator also saw the passive service screen after connecting a USB host on the temporary assembly.
+
+This verifies installation and access to the service controls. AUTO enrolment, button operation, wake after parking, current draw and driving behaviour remain open on R48. The earlier stationary and power results below belong to the named releases.
+
 ## R48 architecture review
+
+**Review complete.** R48 removed 267 project lines from the live build (4.24%) and reduced application size by 2,752 bytes (0.15%) against R47. Static data fell by 48 bytes and instruction RAM grew by 12 bytes. The application uses 54.55% of its slot. These measurements describe the linked builds. Runtime memory, CPU load and energy savings have yet to be measured.
 
 R48 preserves the fixed polling grid, one read at a time and automatic recovery when a reply can be attributed. A normal Stop now shows Stopped. If an automatic save fails, a fresh hold can retry it and return to standby. A stuck button no longer holds the dashboard awake indefinitely. The speed layout also stays stable when the reader resets its elapsed time on long drives.
 
@@ -8,6 +16,7 @@ R48 preserves the fixed polling grid, one read at a time and automatic recovery 
 | --- | ---: | ---: |
 | Application bytes | 1,826,080 | 1,823,328 |
 | Static data and BSS bytes | 70,656 | 70,608 |
+| Instruction RAM text bytes | 119,608 | 119,620 |
 | Project lines included by the build | 6,303 | 6,036 |
 | Four core communications headers, lines | 656 | 643 |
 
@@ -17,7 +26,7 @@ Over three simulated hours, the reader completed 216,000 engine reads and 10,800
 
 ## R47 driver controls
 
-R47 is a signed candidate. The application uses 1,826,080 bytes. Offline simulations covered parked sleep, CAN wake, protected touch input and the change between driving and service controls. The signed package passed local verification. R46 remains on the car.
+R47 was the signed comparison build. The application used 1,826,080 bytes. Offline simulations covered parked sleep, CAN wake, protected touch input and the change between driving and service controls. The package passed local verification. The device skipped R47 and received these controls in R48.
 
 With AUTO enabled for the image, the screen stays dark while parked. ECU activity brings up the artwork during passive qualification. The driver can switch between the engine and speed views. During a run, holding both buttons for 1.5 seconds toggles touch lock. While parked on a quiet bus, holding both for five seconds opens service mode. A gesture belongs to one mode and requires a release before the next action.
 
@@ -142,7 +151,7 @@ The signed wireless installation used the previous installer. After trial confir
 
 ## Hold feedback preview
 
-The next offline candidate adds visible progress during touchscreen holds. Simulated recorder checks covered touch detection, progress, cancellation and release. Hardware verification remains pending.
+The R36 prototype added visible progress during touchscreen holds. Simulated recorder checks covered touch detection, progress, cancellation and release. Hardware verification remains pending.
 
 ## R36 offline display checks
 

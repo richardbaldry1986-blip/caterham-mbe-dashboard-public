@@ -1,13 +1,16 @@
 # Caterham MBE dashboard
-**R48 signed candidate · R46 installed** [R48](RESULTS.md#r48-architecture-review) builds on the [R47 driver controls](RESULTS.md#r47-driver-controls). The upgrade from R46 was verified offline. Neither candidate has run on the car.
 
-**R46 installation · 29 December 2026** The signed Wi-Fi update passed the retained-image and quiet startup checks. The dashboard starts in listen-only mode. Once the owner enables AUTO for the installed image, the dashboard can start a standalone session when it recognises ECU traffic.
+**R48 installed · 30 December 2026** · [Installation evidence](RESULTS.md#r48-installation) · [Architecture review](RESULTS.md#r48-architecture-review) · [Remaining work](ROADMAP.md)
+
+The dashboard went straight from R46 to R48 over paired Wi-Fi. After local acceptance, the device confirmed the running image and a quiet startup. A later USB session reached the passive service screen. The code review is complete. The next milestone is fitting the display and controls.
+
+The dashboard starts in listen-only mode. The operator can enable AUTO locally for each image. In AUTO the firmware watches for recognised ECU traffic before starting an authorised read-only session. The physical controls and operation in motion still need confirmation.
 
 | Milestone | Evidence |
 | --- | --- |
-| R48 | A three-hour simulation sustained 20 engine replies per second. Standby, save retry and display regressions passed. |
-| R47 | Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
-| R46 | Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
+| R48 | Installed and retained. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
+| R47 | Comparison build only. Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
+| R46 | Previous installed release. Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
 | R45 | The display woke when the ignition was switched on. |
 | R43 | Two stationary starts shared one saved trip. The reader resumed after a brief interruption. |
 | R42 | A standalone run recorded 3,035 fresh engine replies at 20 Hz. The longest gap was 50.876 ms. |
@@ -18,7 +21,7 @@
 
 The ToughC5 uses an isolated CAN interface for read-only diagnostics and receives GPS data from a RaceBox Mini S over Bluetooth. Parked Wi-Fi handles log downloads and signed updates.
 
-**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP and checksums still describe the original R29 snapshot. Firmware packages and installers remain private.
+**Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP is unchanged. The [checksum list](SHA256SUMS.txt) covers the 29 December 2026 public R46 review snapshot, including the ZIP. The three Markdown files and GPS excerpt have changed since then. Firmware packages and installers remain private.
 
 ## Offline driving display
 
@@ -29,13 +32,16 @@ The ToughC5 uses an isolated CAN interface for read-only diagnostics and receive
 The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hpp) are selected source excerpts from the signed build. They use the R32 display interface. The earlier R29 snapshot and download remain separate. [Testing and limitations](ROADMAP.md#r32-instrument-candidate).
 
 ## Reading the code
+
+These steps describe the R29 review material. The Windows files are historical examples. The current R48 logger is outside this public snapshot.
+
 1. Start at R9/display/tough_compile.cpp. R9_LIVE and CONNECTED_DASH select the R29 integration. The two reader_*.inc files show the assembled R29 application logic. Older R8r headers supply shared controller and timing code.
 2. Follow the transaction in reader_loop.inc, then inspect acquisition.hpp, output.hpp, commission.hpp and live_fields.hpp for display ownership, expiry and fault priority.
 3. See idle_wifi.hpp and connected.hpp for the handover. In R9/workshop, mini_client.hpp and mini_stream.hpp handle RaceBox reception. radio_policy.hpp, transfer.hpp and upgrade.hpp cover parked services.
 4. Windows contains the matching extended logger as text. Start with control.ps1.txt and parser.ps1.txt. The serial port is a placeholder. Selected tests and composition scripts illustrate the checks used during development.
 
 ## Scope
-Static source review only. The archive omits deployment tooling, artwork, dependencies, credentials, pairing material, keys, device configuration, firmware images, raw telemetry, Git history and private discussions. It cannot be built or flashed as supplied. Test literals are examples. SHA256SUMS.txt covers all other files.
+Static source review only. The archive omits deployment tooling, artwork, dependencies, credentials, pairing material, keys, device configuration, firmware images, raw telemetry, Git history and private discussions. It cannot be built or flashed as supplied. Test literals are examples.
 
 The ECU stays locked. The dashboard starts listen-only. Active diagnostics require deliberate authorisation and allowlisted reads with one request outstanding. Expired or unmatched values lose live status. An uncertain transmission must never be silently repeated. Original instruments remain in use.
 
