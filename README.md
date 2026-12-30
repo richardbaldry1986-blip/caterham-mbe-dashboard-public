@@ -8,7 +8,8 @@ The dashboard starts in listen-only mode. The operator can enable AUTO locally f
 
 | Milestone | Evidence |
 | --- | --- |
-| R49 | Signed candidate. A parked dashboard can accept the next update with one local hold after wake. Discovery, confirmation, rollback decisions and readback passed offline checks. |
+| R50 | Signed candidate. A parked preview exercises a 15-pixel shift light through a PbHub. Driving output defaults off pending hardware checks. |
+| R49 | Earlier signed candidate. A parked dashboard can accept the next update with one local hold after wake. Discovery, confirmation, rollback decisions and readback passed offline checks. |
 | R48 | Installed and retained. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
 | R47 | Comparison build only. Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
 | R46 | Previous installed release. Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
@@ -23,6 +24,12 @@ The dashboard starts in listen-only mode. The operator can enable AUTO locally f
 The ToughC5 uses an isolated CAN interface for read-only diagnostics and receives GPS data from a RaceBox Mini S over Bluetooth. Parked Wi-Fi handles log downloads and signed updates.
 
 **Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP is unchanged. The [checksum list](SHA256SUMS.txt) covers the 29 December 2026 public R46 review snapshot, including the ZIP. The three Markdown files and GPS excerpt have changed since then. Firmware packages and installers remain private.
+
+## R50 candidate
+
+The shift light and ambient sensor share the expansion bus. Both buttons keep their existing controls. The parked sweep runs with CAN off and uses simulated RPM. The pattern builds through green, amber and red before the full bar pulses red.
+
+Offline checks covered the light commands, stale readings, sensor fallback, button controls and hub reconnection. Both predecessor installers staged the full signed application in simulated flash. The R50 application is 3,616 bytes larger than R49. Colour order, actual light timing, standby current and behaviour during power loss remain unverified. A separately powered light can retain its last colour after a communication failure.
 
 ## R49 candidate
 
@@ -40,7 +47,7 @@ The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hp
 
 ## Reading the code
 
-These steps describe the R29 review material. The Windows files are historical examples. The installed R48 logger and the R49 candidate logger are outside this public snapshot.
+These steps describe the R29 review material. The Windows files are historical examples. The R48, R49 and R50 loggers are outside this public snapshot.
 
 1. Start at R9/display/tough_compile.cpp. R9_LIVE and CONNECTED_DASH select the R29 integration. The two reader_*.inc files show the assembled R29 application logic. Older R8r headers supply shared controller and timing code.
 2. Follow the transaction in reader_loop.inc, then inspect acquisition.hpp, output.hpp, commission.hpp and live_fields.hpp for display ownership, expiry and fault priority.
