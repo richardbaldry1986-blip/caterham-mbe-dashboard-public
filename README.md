@@ -8,6 +8,7 @@ The dashboard starts in listen-only mode. The operator can enable AUTO locally f
 
 | Milestone | Evidence |
 | --- | --- |
+| R49 | Signed candidate. A parked dashboard can accept the next update with one local hold after wake. Discovery, confirmation, rollback decisions and readback passed offline checks. |
 | R48 | Installed and retained. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
 | R47 | Comparison build only. Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
 | R46 | Previous installed release. Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
@@ -23,6 +24,12 @@ The ToughC5 uses an isolated CAN interface for read-only diagnostics and receive
 
 **Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP is unchanged. The [checksum list](SHA256SUMS.txt) covers the 29 December 2026 public R46 review snapshot, including the ZIP. The three Markdown files and GPS excerpt have changed since then. Firmware packages and installers remain private.
 
+## R49 candidate
+
+The parked service screen now opens directly into Wi-Fi. The laptop locates an awake dashboard and offers a signed release. One deliberate hold authorises installation. The new image runs its own startup checks and the laptop verifies the retained application. Upgrading from R48 still uses its existing update menu. R48 remains installed.
+
+Removing the separate test screens reduced the compiled project from 6,036 to 5,492 source lines. The application fell from 1,823,328 to 1,809,088 bytes. A host simulation replayed 18,872 recorded exchanges. These results cover software only. The new update flow still needs confirmation on the dashboard.
+
 ## Offline driving display
 
 [Open the synthetic demonstration source](Offline/Seven-Demo.html) or download its raw HTML and open it locally. The self-contained demo compares the engine and GPS layouts, simulates a 15-light bar and rehearses a manual start without a laptop. It uses generated values only. [C++ controls](Offline/controls.hpp) and [the replay model](Offline/model.cpp) are included. The browser module has no imports or hardware access.
@@ -33,7 +40,7 @@ The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hp
 
 ## Reading the code
 
-These steps describe the R29 review material. The Windows files are historical examples. The current R48 logger is outside this public snapshot.
+These steps describe the R29 review material. The Windows files are historical examples. The installed R48 logger and the R49 candidate logger are outside this public snapshot.
 
 1. Start at R9/display/tough_compile.cpp. R9_LIVE and CONNECTED_DASH select the R29 integration. The two reader_*.inc files show the assembled R29 application logic. Older R8r headers supply shared controller and timing code.
 2. Follow the transaction in reader_loop.inc, then inspect acquisition.hpp, output.hpp, commission.hpp and live_fields.hpp for display ownership, expiry and fault priority.
