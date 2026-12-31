@@ -1,17 +1,17 @@
 # Review priorities
 
-**R48 is installed. R50 is the next installation.** The [installer review](RESULTS.md#r50-installer-review) left the signed image unchanged. The [R48 installation](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. [R49](RESULTS.md#r49-wireless-updates) simplified parked updates. [R50](RESULTS.md#r50-shift-lights) keeps those changes and adds a separate shift-light route. Neither candidate has been installed.
+**R50 is installed.** The [bench result](RESULTS.md#r50-installation) confirms the direct move from R48. The [installer review](RESULTS.md#r50-installer-review) and [offline lighting tests](RESULTS.md#r50-shift-lights) cover separate checks.
 
 ## Next steps
 
 1. **Complete the physical fit.** Verify mounting, connector engagement, sealing, protected power, cable support and service access. Retain the existing instruments.
-2. **Upgrade directly from R48 when approved.** The installed release still uses its own parked update menu. Confirm the retained release after restart and enable AUTO locally for the new image. There is no need to install R49 first. Later updates use a separate wake gesture and a single approval. If pairing fails before transfer, scan a fresh session. If the installation receipt is missing, check the running release without sending the update again.
-3. **Confirm the controls and display in use.** Confirm both buttons work together. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
+2. **Select AUTO before standalone use.** R48 could not carry that choice across the upgrade. Enable it on the parked display and confirm the behaviour at the next planned stationary check. Measure the parked current with the final assembly.
+3. **Confirm the controls and display in use.** Correct the reversed button prompts identified in the [parked preview](RESULTS.md#r50-installation) and check combined holds. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
 4. **Retrieve the next saved trip.** Check the recording version and missing values after a wireless download. Full journey recording remains an offline study. The next development step is to show that delayed storage cannot disrupt display updates.
 
 ## Shift light qualification
 
-Keep the external stick disconnected on R48. On R50 the parked sweep can exercise the light path without an engine request. Check actual colour order, brightness, protected power and signal compatibility. Confirm the LEDs clear on reset, stale data and loss of control even if the stick remains powered. If a stale indication persists, resolve the power or control issue before enabling driving cues.
+The R50 parked sweep can exercise the light path without an engine request. Check actual colour order, brightness, protected power and signal compatibility. Confirm the LEDs clear on reset, stale data and loss of control even if the stick remains powered. If a stale indication persists, resolve the power or control issue before enabling driving cues.
 
 The target is at least 20 fresh readings per second against an independent reference with changing RPM. The 95th percentile interval must be at most 60 ms and the healthy maximum at most 100 ms. Measure end-to-end visible response separately, with a 95th percentile of at most 100 ms and a maximum of 150 ms. Software simulations and earlier indoor demonstrations cannot establish these results.
 

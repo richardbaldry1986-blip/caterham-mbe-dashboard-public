@@ -1,14 +1,20 @@
 # What has been demonstrated
 
+## R50 installation
+
+The direct upgrade from R48 completed on the bench. After local approval the dashboard restarted and confirmed the installed version, valid boot state and expected partition layout. The application matched the signed image and the bus was quiet. Vehicle operation and external light output remain unverified on R50.
+
+In the parked preview with CAN off, covering and uncovering the ambient light sensor changed the displayed lux reading. Both buttons responded. On the tested unit red started the on-screen sweep and blue exited with a restart, opposite the displayed colours. Starting a sweep requires the hub to be ready. The external LED stick was disconnected.
+
 ## R50 installer review
 
 The laptop now asks for a fresh scan if the dashboard saves a replacement pairing but the confirmation never arrives. In an offline test, the installer refused to send an update with the old pairing and accepted a new scan. Trip downloads use a separate pairing. The photo scanner can also use a local Python installation.
 
-The signed R50 firmware is unchanged. Nineteen simulated controller scenarios passed. Additional checks showed the warning twice during two separate signal losses and cancelled a service gesture when bus traffic, a bus error or a USB connection interrupted the hold. R48 remains installed.
+The signed R50 firmware is unchanged. Nineteen simulated controller scenarios passed. Additional checks showed the warning twice during two separate signal losses and cancelled a service gesture when bus traffic, a bus error or a USB connection interrupted the hold.
 
 ## R50 shift lights
 
-**Signed and tested offline. R48 remains installed.** Both the R48 and R49 update handlers staged the complete R50 application in simulated flash. Tests covered the existing update protocol, the newer discovery route, one local approval, trial and rollback decisions, lost acknowledgements and read-only verification. Neither route has installed R50 on hardware.
+**Offline coverage.** Both the R48 and R49 update handlers staged the complete R50 application in simulated flash. Tests covered the existing update protocol, the newer discovery route, one local approval, trial and rollback decisions, lost acknowledgements and read-only verification. The R48 route subsequently passed on hardware.
 
 The parked preview uses a synthetic 10.4-second ramp with CAN off. The shift stick uses a PbHub on the same bus as the ambient sensor. The buttons keep their own port. Simulated output checks covered each step, bright and dim red pulses, sensor fallback, stale readings, warning priority and hub reconnection.
 

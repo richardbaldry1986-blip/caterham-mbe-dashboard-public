@@ -1,16 +1,16 @@
 # Caterham MBE dashboard
 
-**R48 installed · R50 selected for the next installation** · [Installer review](RESULTS.md#r50-installer-review) · [R48 evidence](RESULTS.md#r48-installation) · [R49 and R50 results](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
+**R50 installed and verified** · [Installation result](RESULTS.md#r50-installation) · [Release comparison](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
 
-On 30 December 2026 the dashboard went straight from R46 to R48 over paired Wi-Fi. After local acceptance, the device confirmed the running image and a quiet startup. A later USB session reached the passive service screen. The [architecture review](RESULTS.md#r48-architecture-review) is complete. R49 and R50 have only run through offline checks.
+The dashboard moved directly from R48 to R50. The operator approved the signed update on the display. After restart, the laptop verified the retained application and quiet startup. R49 remained an offline release.
 
-The dashboard starts in listen-only mode. The operator can enable AUTO locally for each image. In AUTO the firmware watches for recognised ECU traffic before starting an authorised read-only session. The physical controls and operation in motion still need confirmation.
+The dashboard starts in listen-only mode. The operator can enable AUTO locally for each image. In AUTO the firmware watches for recognised ECU traffic before starting an authorised read-only session. Both buttons and the light sensor responded in the parked preview. The button colours were reversed relative to the on-screen instructions. Combined gestures and operation in motion remain unverified.
 
 | Milestone | Evidence |
 | --- | --- |
-| R50 | Signed candidate. A parked preview exercises a 15-pixel shift light through a PbHub. Driving output defaults off pending hardware checks. |
+| R50 | Current release. A parked preview exercises a 15-pixel shift light through a PbHub. Driving output defaults off pending hardware checks. |
 | R49 | Earlier signed candidate. A parked dashboard can accept the next update with one local hold after wake. Discovery, confirmation, rollback decisions and readback passed offline checks. |
-| R48 | Installed and retained. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
+| R48 | Previous installed release. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
 | R47 | Comparison build only. Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
 | R46 | Previous installed release. Earlier standby and revised key-on and shutdown displays passed offline checks. Parked current remains unmeasured on this release. |
 | R45 | The display woke when the ignition was switched on. |
@@ -25,7 +25,7 @@ The ToughC5 uses an isolated CAN interface for read-only diagnostics and receive
 
 **Public source snapshot** The [R29 engineering review archive](Caterham-MBE-R29-Review.zip) dates from 24 December 2026. The Windows examples belong to that snapshot. Later excerpts and simulations are labelled separately. The [GPS display excerpt](R9/workshop/mini_drive.hpp) now shows R48 speed handling. The ZIP is unchanged. The [checksum list](SHA256SUMS.txt) covers the 29 December 2026 public R46 review snapshot, including the ZIP. The three Markdown files and GPS excerpt have changed since then. Firmware packages and installers remain private.
 
-## R50 candidate
+## R50 installation
 
 R50 adds a parked light sweep with CAN off. A PbHub drives the shift stick while the ambient light sensor and both buttons keep their own functions. Driving cues default off. The [pattern and test results](RESULTS.md#r50-shift-lights) cover simulated commands and recovery. [Physical qualification](ROADMAP.md#shift-light-qualification) remains open.
 
@@ -33,7 +33,7 @@ Both predecessor installers staged the signed R50 application in simulated flash
 
 ## R49 candidate
 
-R49 introduced parked discovery, automatic trip backup and a single local hold to approve an update. The dashboard checks the trial and the laptop verifies the retained application. The [R49 checks](RESULTS.md#r49-wireless-updates) were offline. The installed R48 still uses its existing update menu for the direct upgrade to R50.
+R49 introduced parked discovery, automatic trip backup and a single local hold to approve an update. The dashboard checks the trial and the laptop verifies the retained application. The [R49 checks](RESULTS.md#r49-wireless-updates) were offline. The direct upgrade used the older R48 menu.
 
 ## Offline driving display
 
