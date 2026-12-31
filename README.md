@@ -1,6 +1,6 @@
 # Caterham MBE dashboard
 
-**R48 installed · R50 signed and ready for installation** · [R48 evidence](RESULTS.md#r48-installation) · [R49 and R50 results](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
+**R48 installed · R50 selected for the next installation** · [Installer review](RESULTS.md#r50-installer-review) · [R48 evidence](RESULTS.md#r48-installation) · [R49 and R50 results](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
 
 On 30 December 2026 the dashboard went straight from R46 to R48 over paired Wi-Fi. After local acceptance, the device confirmed the running image and a quiet startup. A later USB session reached the passive service screen. The [architecture review](RESULTS.md#r48-architecture-review) is complete. R49 and R50 have only run through offline checks.
 

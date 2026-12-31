@@ -1,5 +1,11 @@
 # What has been demonstrated
 
+## R50 installer review
+
+The laptop now asks for a fresh scan if the dashboard saves a replacement pairing but the confirmation never arrives. In an offline test, the installer refused to send an update with the old pairing and accepted a new scan. Trip downloads use a separate pairing. The photo scanner can also use a local Python installation.
+
+The signed R50 firmware is unchanged. Nineteen simulated controller scenarios passed. Additional checks showed the warning twice during two separate signal losses and cancelled a service gesture when bus traffic, a bus error or a USB connection interrupted the hold. R48 remains installed.
+
 ## R50 shift lights
 
 **Signed and tested offline. R48 remains installed.** Both the R48 and R49 update handlers staged the complete R50 application in simulated flash. Tests covered the existing update protocol, the newer discovery route, one local approval, trial and rollback decisions, lost acknowledgements and read-only verification. Neither route has installed R50 on hardware.

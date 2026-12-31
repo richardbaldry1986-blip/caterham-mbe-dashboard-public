@@ -1,11 +1,11 @@
 # Review priorities
 
-**R48 is installed. R50 is the next signed candidate.** The [R48 installation](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. [R49](RESULTS.md#r49-wireless-updates) simplified parked updates. [R50](RESULTS.md#r50-shift-lights) keeps those changes and adds a separate shift-light route. Neither candidate has been installed.
+**R48 is installed. R50 is the next installation.** The [installer review](RESULTS.md#r50-installer-review) left the signed image unchanged. The [R48 installation](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. [R49](RESULTS.md#r49-wireless-updates) simplified parked updates. [R50](RESULTS.md#r50-shift-lights) keeps those changes and adds a separate shift-light route. Neither candidate has been installed.
 
 ## Next steps
 
 1. **Complete the physical fit.** Verify mounting, connector engagement, sealing, protected power, cable support and service access. Retain the existing instruments.
-2. **Upgrade directly from R48 when approved.** The installed release still uses its own parked update menu. Confirm the retained release after restart and enable AUTO locally for the new image. There is no need to install R49 first. Later updates use a separate wake gesture and a single approval. A missing receipt calls for verification before any further transfer.
+2. **Upgrade directly from R48 when approved.** The installed release still uses its own parked update menu. Confirm the retained release after restart and enable AUTO locally for the new image. There is no need to install R49 first. Later updates use a separate wake gesture and a single approval. If pairing fails before transfer, scan a fresh session. If the installation receipt is missing, check the running release without sending the update again.
 3. **Confirm the controls and display in use.** Confirm both buttons work together. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
 4. **Retrieve the next saved trip.** Check the recording version and missing values after a wireless download. Full journey recording remains an offline study. The next development step is to show that delayed storage cannot disrupt display updates.
 
