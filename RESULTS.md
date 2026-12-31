@@ -1,5 +1,13 @@
 # What has been demonstrated
 
+## R51 button mapping
+
+The [R50 parked check](#r50-installation) showed that the button colours were reversed on the tested assembly. R51 corrects the shared input mapping. Blue now selects the dashboard layout or starts the parked preview. Red controls the elapsed timer or exits the preview. Combined gestures keep their original timing.
+
+The new test simulated the two input pins independently. It caught the old reversal and passed on R51. All 97 controller scenarios passed offline, including both-button holds, a held switch at sleep entry, preview exit and startup. The application is 1,812,704 bytes, the same size as R50.
+
+The R50 update handler staged the complete signed R51 application in simulated flash. A local installer simulation covered discovery, trip backup, one approval, restart confirmation and verification without resending. R50 remains installed. Physical button colours on R51, LED output and parked current still need confirmation.
+
 ## R50 installation
 
 The direct upgrade from R48 completed on the bench. After local approval the dashboard restarted and confirmed the installed version, valid boot state and expected partition layout. The application matched the signed image and the bus was quiet. Vehicle operation and external light output remain unverified on R50.

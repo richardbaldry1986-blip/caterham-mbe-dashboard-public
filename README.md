@@ -1,6 +1,6 @@
 # Caterham MBE dashboard
 
-**R50 installed and verified** · [Installation result](RESULTS.md#r50-installation) · [Release comparison](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
+**R50 installed · R51 signed and ready** · [Button correction](RESULTS.md#r51-button-mapping) · [Installation result](RESULTS.md#r50-installation) · [Release comparison](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
 
 The dashboard moved directly from R48 to R50. The operator approved the signed update on the display. After restart, the laptop verified the retained application and quiet startup. R49 remained an offline release.
 
@@ -8,7 +8,8 @@ The dashboard starts in listen-only mode. The operator can enable AUTO locally f
 
 | Milestone | Evidence |
 | --- | --- |
-| R50 | Current release. A parked preview exercises a 15-pixel shift light through a PbHub. Driving output defaults off pending hardware checks. |
+| R51 | Signed candidate. Blue starts the parked preview and red exits in simulation. Physical confirmation is pending. |
+| R50 | Installed release. A parked preview exercises a 15-pixel shift light through a PbHub. Driving output defaults off pending hardware checks. |
 | R49 | Earlier signed candidate. A parked dashboard can accept the next update with one local hold after wake. Discovery, confirmation, rollback decisions and readback passed offline checks. |
 | R48 | Previous installed release. A separate three-hour simulation sustained 20 engine replies per second. Save retry, standby and display checks passed offline. |
 | R47 | Comparison build only. Offline checks covered automatic wake, touch lock, two-button gestures and parked service access. |
@@ -45,7 +46,7 @@ The [gauge logic](R32/instruments.hpp) and [screen rendering](R32/gauge_paint.hp
 
 ## Reading the code
 
-These steps describe the R29 review material. The Windows files are historical examples. The R48, R49 and R50 loggers are outside this public snapshot.
+These steps describe the R29 review material. The Windows files are historical examples. The R48 through R51 loggers are outside this public snapshot.
 
 1. Start at R9/display/tough_compile.cpp. R9_LIVE and CONNECTED_DASH select the R29 integration. The two reader_*.inc files show the assembled R29 application logic. Older R8r headers supply shared controller and timing code.
 2. Follow the transaction in reader_loop.inc, then inspect acquisition.hpp, output.hpp, commission.hpp and live_fields.hpp for display ownership, expiry and fault priority.

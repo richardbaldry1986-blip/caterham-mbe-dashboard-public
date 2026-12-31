@@ -1,12 +1,12 @@
 # Review priorities
 
-**R50 is installed.** The [bench result](RESULTS.md#r50-installation) confirms the direct move from R48. The [installer review](RESULTS.md#r50-installer-review) and [offline lighting tests](RESULTS.md#r50-shift-lights) cover separate checks.
+**R50 is installed.** [R51](RESULTS.md#r51-button-mapping) is the signed candidate for the next approved installation. The [bench result](RESULTS.md#r50-installation) confirms the direct move from R48. The [installer review](RESULTS.md#r50-installer-review) and [offline lighting tests](RESULTS.md#r50-shift-lights) cover separate checks.
 
 ## Next steps
 
 1. **Complete the physical fit.** Verify mounting, connector engagement, sealing, protected power, cable support and service access. Retain the existing instruments.
-2. **Select AUTO before standalone use.** R48 could not carry that choice across the upgrade. Enable it on the parked display and confirm the behaviour at the next planned stationary check. Measure the parked current with the final assembly.
-3. **Confirm the controls and display in use.** Correct the reversed button prompts identified in the [parked preview](RESULTS.md#r50-installation) and check combined holds. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
+2. **Check AUTO before standalone use.** The update can carry an existing selection forward. If needed, enable AUTO on the parked display. Confirm the behaviour at the next planned stationary check. Measure the parked current with the final assembly.
+3. **Confirm the controls and display in use.** After installation check blue for preview, red for exit and both buttons together during normal use. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
 4. **Retrieve the next saved trip.** Check the recording version and missing values after a wireless download. Full journey recording remains an offline study. The next development step is to show that delayed storage cannot disrupt display updates.
 
 ## Shift light qualification
@@ -35,7 +35,7 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 
 ## Accessory power
 
-R48, R49 and R50 reserve Port C for the dual buttons. Only R50 uses the PbHub on Port A alongside the ambient sensor. The stick retains a separate regulated supply. Port B stays dedicated to isolated CAN. The earlier direct-port demonstrations above used a different signal route.
+R48 through R51 reserve Port C for the dual buttons. R50 and R51 use the PbHub on Port A alongside the ambient sensor. The stick retains a separate regulated supply. Port B stays dedicated to isolated CAN. The earlier direct-port demonstrations above used a different signal route.
 
 We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
 
