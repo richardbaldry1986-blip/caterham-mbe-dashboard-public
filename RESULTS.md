@@ -1,5 +1,43 @@
 # What has been demonstrated
 
+## R50 shift lights
+
+**Signed and tested offline. R48 remains installed.** Both the R48 and R49 update handlers staged the complete R50 application in simulated flash. Tests covered the existing update protocol, the newer discovery route, one local approval, trial and rollback decisions, lost acknowledgements and read-only verification. Neither route has installed R50 on hardware.
+
+The parked preview uses a synthetic 10.4-second ramp with CAN off. The shift stick uses a PbHub on the same bus as the ambient sensor. The buttons keep their own port. Simulated output checks covered each step, bright and dim red pulses, sensor fallback, stale readings, warning priority and hub reconnection.
+
+| Rising engine speed | Requested pattern |
+| --- | --- |
+| Below 5,000 rpm | Dark |
+| 5,000 to 5,900 rpm | Seven greens build one by one |
+| 6,000 to 6,375 rpm | Four ambers join the greens |
+| 6,500 to 6,800 rpm | Three reds join the bar |
+| 6,900 rpm | All 15 steady red |
+| 7,000 rpm | All red pulsing twice per second |
+| 7,100 to 7,300 rpm | All red pulsing three times per second |
+
+The software requests darkness above the configured range, on invalid readings or when the engine reply is at least 100 ms old. The range describes a display pattern only. A separately powered stick can retain its last colour after a controller or cable failure. Live cues default off pending [physical checks](ROADMAP.md#shift-light-qualification).
+
+## R49 wireless updates
+
+**Signed intermediate build, superseded before installation.** R49 removed the separate test pages and simplified parked service. The laptop can locate the awake dashboard and save the previous trip before an update. One deliberate hold approves the signed image. The dashboard checks the trial automatically and the laptop verifies the retained release.
+
+The R48 installer staged the entire R49 application in simulated flash. Tests covered interrupted uploads, rejected images, recovery, duplicate downloads and verification without resending. The R50 tests also exercised the R49 update path. These are host results.
+
+## R49 and R50 comparison
+
+| Measurement | R48 | R49 | R50 |
+| --- | ---: | ---: | ---: |
+| Application bytes | 1,823,328 | 1,809,088 | 1,812,704 |
+| Update slot used | 54.55% | 54.13% | 54.23% |
+| Compiled project lines | 6,036 | 5,492 | 5,746 |
+| Static data and BSS bytes | 70,608 | 69,936 | 70,048 |
+| Instruction RAM text bytes | 119,620 | 119,620 | 119,620 |
+
+R49 saved 14,240 application bytes. The R50 lighting work added 3,616 bytes, leaving the application 10,624 bytes smaller than R48. Line counts exclude generated assets, tooling and tests. These measurements cannot establish battery life or runtime memory use.
+
+Each candidate replayed 18,872 recorded exchanges. In separate three-hour simulations each completed 216,000 engine reads and 10,800 auxiliary reads. Trip export preserved the original recording version. The proposed full-journey format and CSV converter have only been exercised offline. The firmware still saves an internal summary with recent samples.
+
 ## R48 installation
 
 On 30 December 2026 the operator accepted a signed Wi-Fi upgrade directly from R46 to R48. The dashboard restarted and confirmed the intended application, valid boot state, expected partition layout and quiet startup. The operator also saw the passive service screen after connecting a USB host on the temporary assembly.

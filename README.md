@@ -1,8 +1,8 @@
 # Caterham MBE dashboard
 
-**R48 installed · 30 December 2026** · [Installation evidence](RESULTS.md#r48-installation) · [Architecture review](RESULTS.md#r48-architecture-review) · [Remaining work](ROADMAP.md)
+**R48 installed · R50 signed and ready for installation** · [R48 evidence](RESULTS.md#r48-installation) · [R49 and R50 results](RESULTS.md#r49-and-r50-comparison) · [Roadmap](ROADMAP.md)
 
-The dashboard went straight from R46 to R48 over paired Wi-Fi. After local acceptance, the device confirmed the running image and a quiet startup. A later USB session reached the passive service screen. The code review is complete. The next milestone is fitting the display and controls.
+On 30 December 2026 the dashboard went straight from R46 to R48 over paired Wi-Fi. After local acceptance, the device confirmed the running image and a quiet startup. A later USB session reached the passive service screen. The [architecture review](RESULTS.md#r48-architecture-review) is complete. R49 and R50 have only run through offline checks.
 
 The dashboard starts in listen-only mode. The operator can enable AUTO locally for each image. In AUTO the firmware watches for recognised ECU traffic before starting an authorised read-only session. The physical controls and operation in motion still need confirmation.
 
@@ -27,15 +27,13 @@ The ToughC5 uses an isolated CAN interface for read-only diagnostics and receive
 
 ## R50 candidate
 
-The shift light and ambient sensor share the expansion bus. Both buttons keep their existing controls. The parked sweep runs with CAN off and uses simulated RPM. The pattern builds through green, amber and red before the full bar pulses red.
+R50 adds a parked light sweep with CAN off. A PbHub drives the shift stick while the ambient light sensor and both buttons keep their own functions. Driving cues default off. The [pattern and test results](RESULTS.md#r50-shift-lights) cover simulated commands and recovery. [Physical qualification](ROADMAP.md#shift-light-qualification) remains open.
 
-Offline checks covered the light commands, stale readings, sensor fallback, button controls and hub reconnection. Both predecessor installers staged the full signed application in simulated flash. The R50 application is 3,616 bytes larger than R49. Colour order, actual light timing, standby current and behaviour during power loss remain unverified. A separately powered light can retain its last colour after a communication failure.
+Both predecessor installers staged the signed R50 application in simulated flash. The [build comparison](RESULTS.md#r49-and-r50-comparison) shows that R50 is 10,624 bytes smaller than R48.
 
 ## R49 candidate
 
-The parked service screen now opens directly into Wi-Fi. The laptop locates an awake dashboard and offers a signed release. One deliberate hold authorises installation. The new image runs its own startup checks and the laptop verifies the retained application. Upgrading from R48 still uses its existing update menu. R48 remains installed.
-
-Removing the separate test screens reduced the compiled project from 6,036 to 5,492 source lines. The application fell from 1,823,328 to 1,809,088 bytes. A host simulation replayed 18,872 recorded exchanges. These results cover software only. The new update flow still needs confirmation on the dashboard.
+R49 introduced parked discovery, automatic trip backup and a single local hold to approve an update. The dashboard checks the trial and the laptop verifies the retained application. The [R49 checks](RESULTS.md#r49-wireless-updates) were offline. The installed R48 still uses its existing update menu for the direct upgrade to R50.
 
 ## Offline driving display
 

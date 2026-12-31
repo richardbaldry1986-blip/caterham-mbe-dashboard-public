@@ -1,19 +1,25 @@
 # Review priorities
 
-**R48 is installed.** The [retained-image check](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. The next milestone is a secure, serviceable installation. Existing instruments remain in use.
+**R48 is installed. R50 is the next signed candidate.** The [R48 installation](RESULTS.md#r48-installation) and [architecture review](RESULTS.md#r48-architecture-review) are complete. [R49](RESULTS.md#r49-wireless-updates) simplified parked updates. [R50](RESULTS.md#r50-shift-lights) keeps those changes and adds a separate shift-light route. Neither candidate has been installed.
 
-The intended AUTO sequence starts with a dark parked display. Recognised ECU activity brings up the startup artwork while the dashboard checks the traffic. Fresh readings then take over. If the ECU goes quiet, the dashboard clears readings and waits for a clean stop before saving and checking the trip. A disconnected lead can also cause silence. Faults and active warnings keep priority.
+## Next steps
 
-| Area | Remaining work |
-| --- | --- |
-| Driver controls | Confirm the button unit. Check the 1.5-second dual hold for touch lock while live and the five-second dual hold for service while parked. USB service access was observed on the temporary assembly. |
-| Fit and power | Check enclosure clearance, connector engagement, sealing, branch protection, cable support and access for service. |
-| Standalone operation | Confirm AUTO for this image. Observe wake, cranking, live values and shutdown in normal use. Parked current remains unknown on R48. |
-| Recording | Check trip saving and Wi-Fi retrieval in the final installation. |
-| GPS | Confirm RaceBox Mini S speed, freshness and reconnection in motion. The engine view remains available without a fix. |
-| Shift lights | Keep physical output disabled until power, timing and blanking on stale data have been checked. |
+1. **Complete the physical fit.** Verify mounting, connector engagement, sealing, protected power, cable support and service access. Retain the existing instruments.
+2. **Upgrade directly from R48 when approved.** The installed release still uses its own parked update menu. Confirm the retained release after restart and enable AUTO locally for the new image. There is no need to install R49 first. Later updates use a separate wake gesture and a single approval. A missing receipt calls for verification before any further transfer.
+3. **Confirm the controls and display in use.** Confirm both buttons work together. A 1.5-second hold toggles touch lock while live. A five-second hold opens service while parked and quiet. Observe ignition wake, cranking, live readings, warning visibility, data loss, shutdown and dark parking. Check GPS handover and reconnection when a fix is available.
+4. **Retrieve the next saved trip.** Check the recording version and missing values after a wireless download. Full journey recording remains an offline study. The next development step is to show that delayed storage cannot disrupt display updates.
 
-Reviewers can help by tracing when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
+## Shift light qualification
+
+Keep the external stick disconnected on R48. On R50 the parked sweep can exercise the light path without an engine request. Check actual colour order, brightness, protected power and signal compatibility. Confirm the LEDs clear on reset, stale data and loss of control even if the stick remains powered. If a stale indication persists, resolve the power or control issue before enabling driving cues.
+
+The target is at least 20 fresh readings per second against an independent reference with changing RPM. The 95th percentile interval must be at most 60 ms and the healthy maximum at most 100 ms. Measure end-to-end visible response separately, with a 95th percentile of at most 100 ms and a maximum of 150 ms. Software simulations and earlier indoor demonstrations cannot establish these results.
+
+## Parked operation
+
+The intended AUTO sequence starts with a dark display. Recognised ECU activity brings up the artwork during passive checks. Fresh readings then take over. Silence clears the readings. After a clean stop the dashboard saves and checks the trip. A disconnected lead can also cause silence. Faults and active warnings keep priority. Actual parked current on the final assembly remains unknown.
+
+Reviewers can trace when retries remain unambiguous, when the display clears expired values and how the controller retires before Wi-Fi starts.
 
 ## R30 indoor results
 
@@ -29,7 +35,7 @@ Offline sensor, display, logger and signed transfer checks passed. Wireless inst
 
 ## Accessory power
 
-R48 reserves Port C exclusively for the dual buttons introduced in the R47 design. Leave the physical light strip and wired GPS disconnected. The shift preview runs on screen. The separate supply and strip references above describe earlier hardware tests.
+R48, R49 and R50 reserve Port C for the dual buttons. Only R50 uses the PbHub on Port A alongside the ambient sensor. The stick retains a separate regulated supply. Port B stays dedicated to isolated CAN. The earlier direct-port demonstrations above used a different signal route.
 
 We ruled out direct stick power from Port C for this build. The Tough rail readings exceeded the LED sheet’s 5.3 V absolute maximum, and the available combined port current is unconfirmed. Voltage at the LED pins was not measured. No direct-power trial or vehicle supply qualification has been performed.
 
